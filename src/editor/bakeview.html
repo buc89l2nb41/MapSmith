@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<title>MapSmith 베이크 보기</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #14100f; overflow: hidden; font: 13px "Segoe UI", "Malgun Gothic", sans-serif; color: #f0e6de; }
+  #view { position: fixed; inset: 0; }
+  #info { position: fixed; left: 12px; bottom: 12px; background: #0c0908cc; border: 1px solid #3a2c28; border-radius: 8px; padding: 6px 12px; }
+  body.clean #info { display: none; }
+</style>
+<script type="importmap">{ "imports": { "three": "/vendor/three/build/three.module.js", "three/addons/": "/vendor/three/examples/jsm/" } }</script>
+</head>
+<body>
+<div id="view"></div>
+<div id="info"></div>
+<script type="module">
+// Loads the baked GLB file back (not the scene) and draws it with the same style as the editor.
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { createSceneView } from '/src/scene/view.js';
+
+const q = new URLSearchParams(location.search);
+const dir = (q.get('dir') || 'exports/caldera/bake').replace(/^\/+/, '');
+const lod = q.get('lod') || 'full';
+if (q.get('clean')) document.body.classList.add('clean');
+const view = createSceneView(document.getElementById('view'));
+view.resize(innerWidth, innerHeight);
+const controls = new OrbitControls(view.camera, view.renderer.domElement);
+const [scene, markers] = await Promise.all([fetch(`/${dir}/scene.json`).then((r) => r.json()), fetch(`/${dir}/markers.json`).then((r) => r.json())]);
+const file = lod === 'full' ? 'baked_full.glb' : `map_lod${lod}.glb`;
+const gltf = await new GLTFLoader().loadAsync(`/${dir}/${file}`);
+gltf.scene.updateMatrixWorld(true);
+const toSrgb = (c) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055);
+const pieces = [];
+gltf.scene.traverse((o) => {
+  if (!o.isMesh) return;
+  const g = o.geometry.clone().applyMatrix4(o.matrixWorld);
+  const pos = g.attributes.position.array;
+  const ex = { ...(o.parent?.userData || {}), ...(o.userData || {}) };
+  const mat = ex.mat || o.material?.name || 'rock';
+  let col;
+  if (g.attributes.color) { col = new Float32Array(g.attributes.color.array.length); const c = g.attributes.color.array; for (let i = 0; i < c.length; i++) col[i] = toSrgb(c[i]); }
+  const glow = !!o.material?.emissiveMap;
+  const uv = ex.texture && g.attributes.uv ? new Float32Array(g.attributes.uv.array) : undefined;
+  pieces.push({ partId: o.name, mat, role: ex.role || 'dress', outline: !glow && mat !== 'ash' && !ex.vertexColor && !uv, pos: new Float32Array(pos), col, uv });
+});
+const tris = pieces.reduce((s, p) => s + p.pos.length / 9, 0);
+view.load({ scene, pieces, markers: markers.markers.map((m) => ({ name: m.name, pos: m.pos_m, radius: m.radius_m })) });
+const v = scene.views[q.get('view') || 'hero'];
+view.setView(v); controls.target.set(...v.look); controls.update();
+document.getElementById('info').textContent = `베이크 파일 ${file} · 메시 ${pieces.length} · 삼각형 ${tris.toLocaleString()}`;
+document.body.dataset.ready = '1';
+document.body.dataset.tris = String(tris);
+(function loop() { requestAnimationFrame(loop); controls.update(); view.render(); })();
+</script>
+</body>
+</html>

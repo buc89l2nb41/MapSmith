@@ -1,0 +1,106 @@
+// Node: write a bake to disk.
+//   <out>/map_lod0.glb, map_lod1.glb, map_lod2.glb  static meshes merged per role+material
+//   <out>/props.glb        one mesh per (asset, variant, material, lod) at the origin
+//   <out>/instances.json   transforms per (asset, variant) + mesh names per lod
+//   <out>/collision.glb    collision:walk, collision:solid (no materials)
+//   <out>/baked_full.glb   LOD0 statics + instanced props as nodes (what the baked viewer and engines see as "the map")
+//   <out>/palette.png, markers.json, bake.json (report), scene.json (the source scene)
+//   <out>/bundle.json      the index an engine reads first (format below, docs/BUNDLE.md)
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { bakeScene } from './bake.js';
+import { writeGlb, yawQuat } from './gltf.js';
+import { encodePNG } from '../export/png.js';
+import { genPixels } from '../scene/textures.js';
+
+export function writeBake(scene, profile, outDir, opts = {}) {
+  const t0 = performance.now();
+  const b = bakeScene(scene, profile, opts);
+  fs.mkdirSync(outDir, { recursive: true });
+  const files = {};
+  const put = (name, data) => { fs.writeFileSync(path.join(outDir, name), data); files[name] = data.length; };
+  const png = encodePNG({ width: b.palette.width, height: b.palette.height, colorType: 6, bitDepth: 8, pixels: b.palette.pixels }, (x) => zlib.deflateSync(x));
+  put('palette.png', png);
+  const uvOf = (mat, vc) => b.palette.uv[vc ? 'white' : mat] || b.palette.uv.white;
+  // textures for transparent cards (leaves): written once as PNG, used by the GLBs and listed in bundle.json
+  const texNames = [...new Set(b.kit.flatMap((k) => k.meshes.map((m) => m.tex)).filter(Boolean))];
+  const texPng = {};
+  for (const t of texNames) { const px = genPixels(t); texPng[t] = encodePNG({ width: px.w, height: px.h, colorType: 6, bitDepth: 8, pixels: new Uint8Array(px.rgba.buffer) }, (x) => zlib.deflateSync(x)); fs.mkdirSync(path.join(outDir, 'textures'), { recursive: true }); put(`textures/${t}.png`, texPng[t]); }
+  const lodCount = b.report.settings.lodCells.length;
+
+  const staticMeshes = (l) => b.statics.map((s) => ({ name: s.name, matName: s.vertexColor ? `${s.mat}_vc` : s.mat, pos: s.lods[l].pos, col: s.lods[l].col, uv: uvOf(s.mat, s.vertexColor), glow: s.glow, extras: { role: s.role, mat: s.mat, vertexColor: s.vertexColor, parts: s.parts, lod: l } }));
+  for (let l = 0; l < lodCount; l++) put(`map_lod${l}.glb`, writeGlb({ meshes: staticMeshes(l), palettePng: png, sceneName: `${b.scene.name}_lod${l}` }));
+
+  const propMeshes = [], inst = [];
+  for (const k of b.kit) {
+    const names = {};
+    for (let l = 0; l < lodCount; l++) {
+      names[`lod${l}`] = [];
+      for (const m of k.meshes) {
+        const name = `${k.asset}#${k.variant}:${m.mat}:lod${l}`;
+        names[`lod${l}`].push(name);
+        propMeshes.push({ name, matName: m.mat, pos: m.lods[l].pos, ...(m.lods[l].uv ? { uvs: m.lods[l].uv, tex: m.tex } : { uv: uvOf(m.mat, false) }), glow: m.glow, extras: { asset: k.asset, gen: k.gen, variant: k.variant, mat: m.mat, lod: l, role: 'dress', ...(m.tex ? { texture: `textures/${m.tex}.png` } : {}) } });
+      }
+    }
+    inst.push({ asset: k.asset, gen: k.gen, variant: k.variant, meshes: names, transforms: k.transforms.map((t) => ({ pos_m: t.pos, yaw_deg: t.yaw, scale: t.s, part: t.part })) });
+  }
+  put('props.glb', writeGlb({ meshes: propMeshes, palettePng: png, textures: texPng, sceneName: `${b.scene.name}_props` }));
+  put('instances.json', JSON.stringify({ units: 'm, Y up (glTF axes)', yaw: 'degrees around +Y', instances: inst }, null, 1));
+
+  put('collision.glb', writeGlb({ meshes: b.collision.map((c) => ({ name: c.name, pos: c.pos, noMaterial: true, extras: { role: c.role, collision: true } })), sceneName: `${b.scene.name}_collision` }));
+
+  // full LOD0 map: statics + every prop instance as a node pointing at its LOD0 mesh
+  const full = [...staticMeshes(0), ...propMeshes.filter((m) => m.extras.lod === 0)];
+  const nodes = [...staticMeshes(0).map((m) => ({ name: m.name, mesh: m.name, extras: m.extras }))];
+  for (const k of inst) for (const [ti, t] of k.transforms.entries()) for (const mesh of k.meshes.lod0) nodes.push({ name: `${mesh}@${ti}`, mesh, translation: t.pos_m, rotation: yawQuat(t.yaw_deg), scale: [t.scale, t.scale, t.scale], extras: { instanceOf: `${k.asset}#${k.variant}` } });
+  put('baked_full.glb', writeGlb({ meshes: full, nodes, palettePng: png, textures: texPng, sceneName: b.scene.name }));
+
+  put('markers.json', JSON.stringify({ units: 'm, Y up (glTF axes)', note: '이름과 위치만 있는 자리 표시입니다. 동작은 게임 쪽이 정합니다.', markers: b.markers }, null, 1));
+  put('scene.json', JSON.stringify(b.scene, null, 2));
+  const report = { ...b.report, files, writeMs: +(performance.now() - t0).toFixed(1) };
+  put('bake.json', JSON.stringify(report, null, 2));
+  put('bundle.json', JSON.stringify(makeBundle(b, report, inst, texNames), null, 1));
+  return { dir: outDir, report, files };
+}
+
+export const BUNDLE_FORMAT = 'mapsmith-bundle';
+export const BUNDLE_VERSION = 1;
+const box = () => ({ min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] });
+const grow = (bx, x, y, z) => { const p = [x, y, z]; for (let a = 0; a < 3; a++) { if (p[a] < bx.min[a]) bx.min[a] = p[a]; if (p[a] > bx.max[a]) bx.max[a] = p[a]; } };
+const r3 = (bx) => ({ min: bx.min.map((v) => +v.toFixed(3)), max: bx.max.map((v) => +v.toFixed(3)) });
+
+// bundle.json: everything an engine adapter needs to know, with the numbers it should get back after importing.
+function makeBundle(b, report, inst, texNames = []) {
+  const statics = box();
+  for (const s of b.statics) { const p = s.lods[0].pos; for (let i = 0; i < p.length; i += 3) grow(statics, p[i], p[i + 1], p[i + 2]); }
+  const placed = box();
+  for (const k of inst) for (const t of k.transforms) grow(placed, ...t.pos_m);
+  const lodCount = report.settings.lodCells.length;
+  const style = b.style;
+  const usedMats = new Set([...b.statics.map((s) => s.mat), ...b.kit.flatMap((k) => k.meshes.map((m) => m.mat))]);
+  return {
+    format: BUNDLE_FORMAT, version: BUNDLE_VERSION,
+    name: b.scene.name, sceneHash: b.hash, profile: report.profile, style: b.scene.style,
+    units: 'm', axes: { up: '+Y', handedness: 'right', note: 'glTF 축 그대로. 언리얼 5.4 glTF 가져오기: (x, y, z) m → (x, z, y) × 100 cm, 세로축 회전은 부호가 바뀜 (2026-11-30 측정, docs/BUNDLE.md)' },
+    files: {
+      lods: Array.from({ length: lodCount }, (_, l) => ({ file: `map_lod${l}.glb`, cell_m: report.settings.lodCells[l], tris: b.statics.reduce((s, st) => s + st.lods[l].tris, 0) })),
+      textures: texNames.map((t) => `textures/${t}.png`), props: 'props.glb', instances: 'instances.json', collision: 'collision.glb', full: 'baked_full.glb', palette: 'palette.png', markers: 'markers.json', scene: 'scene.json', report: 'bake.json',
+    },
+    statics: b.statics.map((s) => ({ name: s.name, bounds_m: (() => { const bx = box(); const p = s.lods[0].pos; for (let i = 0; i < p.length; i += 3) grow(bx, p[i], p[i + 1], p[i + 2]); return r3(bx); })(), role: s.role, mat: s.mat, glow: s.glow, vertexColor: s.vertexColor, parts: s.parts, trisPerLod: s.lods.map((l) => l.tris) })),
+    instanceGroups: inst.map((k) => ({ asset: k.asset, gen: k.gen, variant: k.variant, count: k.transforms.length, meshes: k.meshes.lod0.length })),
+    collision: b.collision.map((c) => ({ name: c.name, role: c.role, tris: c.tris, use: '보이지 않음, 충돌만. 엔진에서 복잡한 충돌을 단순 충돌로 사용' })),
+    materials: Object.fromEntries([...usedMats].sort().map((m) => [m, { color: style.materials[m]?.color, kind: style.materials[m]?.kind, glow: style.materials[m]?.kind === 'glow', paletteUV: b.palette.uv[m] || null, ...(texNames.includes(style.materials[m]?.tex) ? { texture: `textures/${style.materials[m].tex}.png`, alphaMask: 0.5, uv: '메시 자체 UV(TEXCOORD_0)' } : {}) }])),
+    shading: { model: 'toon 3단 + 잉크 외곽선', note: '빛·그림자는 엔진이 정합니다. 색은 팔레트 칸(UV) 또는 꼭짓점 색(lava 등).' },
+    expect: {
+      staticMeshes: b.statics.length, instanceGroups: inst.length, instances: inst.reduce((s, k) => s + k.transforms.length, 0),
+      trisPerLodStatic: Array.from({ length: lodCount }, (_, l) => b.statics.reduce((s, st) => s + st.lods[l].tris, 0)),
+      collisionTris: b.collision.reduce((s, c) => s + c.tris, 0),
+      staticBounds_m: r3(statics), instanceBounds_m: r3(placed),
+      standSamples_m: b.standSamples,
+      standTolerance_m: report.settings.collisionTolerance,
+    },
+    markers: b.markers.length,
+  };
+}
+

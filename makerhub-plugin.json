@@ -1,0 +1,57 @@
+{
+  "manifestVersion": 1,
+  "id": "mapsmith",
+  "name": "MapSmith",
+  "summary": "대화로 3D 게임 맵을 만드는 도우미입니다. 장면 파일을 부품·연산으로 고치고(scene_patch), 그림으로 보고(scene_render), 게임 프로필 기준으로 맵 모양을 재고(scene_check), 게임에 넣을 묶음으로 굽습니다(scene_bake: LOD GLB·인스턴스·콜리전·팔레트·bundle.json). 예전 들판 생성기도 있습니다.",
+  "requires": { "node": ">=22.18" },
+  "install": { "check": ["node_modules/@modelcontextprotocol/sdk", "node_modules/zod"], "command": "npm install" },
+  "mcp": { "command": "node makerhub/server.ts" },
+  "env": [],
+  "files": {
+    "inputs": ["json"],
+    "outputs": ["png", "json", "glb", "jpg", "txt"],
+    "outputDir": "outputs/makerhub",
+    "import": ["heightmap.png", "splat.png", "placement.json", "terrain.glb", "prop_kit.glb", "pois.glb", "map.json", "preview.png", "before.png", "after.png", "*.scene.json", "view_*.jpg"]
+  },
+  "actions": {
+    "list_presets": { "paid": false, "produces": ["json"], "test": { "arguments": {} } },
+    "generate_map": {
+      "paid": false,
+      "produces": ["png", "json", "glb"],
+      "test": { "arguments": { "preset": "field", "res": 127 } },
+      "cancelTest": { "arguments": { "preset": "woods", "res": 505 } }
+    },
+    "render_map": { "paid": false, "produces": ["png", "json"], "test": { "arguments": { "preset": "lakeland", "res": 127 } } },
+    "scene_parts": { "paid": false, "produces": ["json"], "test": { "arguments": {} } },
+    "scene_patch": {
+      "paid": false,
+      "produces": ["json", "jpg"],
+      "test": { "arguments": { "file": "scenes/caldera.scene.json", "ops": [{ "op": "set", "id": "bridge_ne", "params": { "rails": true } }], "views": ["play"] } }
+    },
+    "scene_check": { "paid": false, "produces": ["json"], "test": { "arguments": { "file": "scenes/caldera.scene.json" } } },
+    "part_reload": { "paid": false, "produces": ["json"], "test": { "arguments": {} } },
+    "ref_add": { "paid": false, "produces": ["json"] },
+    "ref_palette": { "paid": false, "produces": ["json", "png"], "test": { "arguments": { "file": "scenes/caldera.scene.json", "image": "concepts/caldera/caldera_hero.png" } } },
+    "ref_layout": { "paid": false, "produces": ["json"], "test": { "arguments": { "image": "tools/fixtures/sketch_volcano.png", "kind": "topdown", "sizeM": 100 } } },
+    "ref_compare": { "paid": false, "produces": ["json", "png"], "test": { "arguments": { "file": "scenes/caldera.scene.json", "image": "tools/fixtures/sketch_volcano.png", "kind": "topdown", "sizeM": 100 } } },
+    "scene_sketch": { "paid": false, "produces": ["png", "json"], "test": { "arguments": { "file": "scenes/caldera.scene.json", "sizeM": 100 } } },
+    "brief_start": { "paid": false, "produces": ["txt", "json"], "test": { "arguments": { "name": "contract_test", "profile": "bonkfire" } } },
+    "brief_next": { "paid": false, "produces": ["txt", "json"], "test": { "arguments": { "name": "contract_test" } } },
+    "brief_answer": { "paid": false, "produces": ["txt", "json"] },
+    "brief_confirm": { "paid": false, "produces": ["txt", "json"] },
+    "brief_reopen": { "paid": false, "produces": ["txt", "json"] },
+    "scene_bake": { "paid": false, "produces": ["glb", "json", "png"], "test": { "arguments": { "file": "scenes/caldera.scene.json" } } },
+    "scene_render": {
+      "paid": false,
+      "produces": ["jpg"],
+      "test": { "arguments": { "file": "scenes/caldera.scene.json", "views": ["hero"] } },
+      "cancelTest": { "arguments": { "file": "scenes/caldera.scene.json", "views": ["hero", "play", "edge", "top"] } }
+    },
+    "check_map": {
+      "paid": false,
+      "produces": ["json"],
+      "test": { "arguments": { "dir": "exports/field" }, "requiresFiles": ["exports/field/map.json"] }
+    }
+  },
+  "docs": ["README.md", "docs/DESIGN.md"]
+}

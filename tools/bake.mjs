@@ -1,0 +1,22 @@
+// node tools/bake.mjs [scenes/caldera.scene.json] [outDir]   -> exports/<scene>/bake/ by default
+import fs from 'node:fs';
+import path from 'node:path';
+import { writeBake } from '../src/bake/write.mjs';
+import { loadUserGenerators } from '../src/scene/assets/user.mjs';
+import { loadUserParts } from '../src/scene/partsUser.mjs';
+
+const [file = 'scenes/caldera.scene.json', outArg] = process.argv.slice(2);
+await loadUserGenerators('.');
+await loadUserParts('.');
+const scene = JSON.parse(fs.readFileSync(file, 'utf8'));
+const profile = scene.profile ? JSON.parse(fs.readFileSync(path.join('profiles', `${scene.profile}.json`), 'utf8')) : null;
+const out = outArg || path.join('exports', scene.name, 'bake');
+const r = writeBake(scene, profile, out);
+const { before: B, after: A, collisionMatch: C } = r.report;
+console.log(`${scene.name} 베이크 ${r.report.ms} ms (파일 쓰기 포함 ${r.report.writeMs} ms) → ${out}`);
+console.log(`  그리기 호출  ${B.drawCalls} → ${A.drawCalls}  (메시 ${B.meshes} → 정적 ${A.staticMeshes} + 인스턴스 묶음 ${A.instanceGroups}, 인스턴스 ${A.instances}개)`);
+console.log(`  삼각형 LOD  ${A.trisPerLod.join(' / ')}  (베이크 전 ${B.tris})`);
+console.log(`  콜리전      ${A.collisionTris} 삼각형 (도달 못 하는 ${A.collisionDroppedTris}개 뺌) · 보이는 면과 차이 최대 ${C.maxDevM} m, 구멍 ${C.holes} (${C.probes}곳) → ${C.pass ? '통과' : '실패'}`);
+console.log(`  팔레트      ${r.report.after.materials}개 재질, ${A.paletteBytes} B`);
+for (const [f, n] of Object.entries(r.files)) console.log(`  ${f.padEnd(16)} ${(n / 1024).toFixed(1)} KB`);
+process.exitCode = C.pass ? 0 : 2;

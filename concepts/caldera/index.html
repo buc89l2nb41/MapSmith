@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<title>Caldera concept</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1b1420; overflow: hidden; font-family: "Malgun Gothic", "Segoe UI", sans-serif; }
+  #cap { position: fixed; left: 18px; bottom: 14px; color: #f3e6d8; font-size: 15px; background: #0009; padding: 6px 12px; border-radius: 6px; }
+</style>
+<script type="importmap">{ "imports": { "three": "/vendor/three/build/three.module.js" } }</script>
+</head>
+<body>
+<div id="cap"></div>
+<script type="module">
+// Caldera concept render. Play space uses the numbers in Bonkfire design/play/maps/caldera.md (cm -> m).
+// Everything is built from code here; no image or texture is copied from anywhere.
+import * as THREE from 'three';
+
+const q = new URLSearchParams(location.search);
+const view = q.get('view') || 'hero';
+const W = innerWidth, H = innerHeight;
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(W, H); renderer.setPixelRatio(1);
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+
+// deterministic noise
+let s0 = 1234567;
+const rnd = () => ((s0 = (s0 * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
+const hash = (x, y) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); };
+const vnoise = (x, y) => { const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+  const a = hash(xi, yi), b = hash(xi + 1, yi), c = hash(xi, yi + 1), d = hash(xi + 1, yi + 1); return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v; };
+
+// toon shading: 3 bands
+const grad = new THREE.DataTexture(new Uint8Array([70, 70, 70, 255, 150, 150, 150, 255, 255, 255, 255, 255]), 3, 1);
+grad.minFilter = grad.magFilter = THREE.NearestFilter; grad.needsUpdate = true;
+const toon = (color, extra = {}) => new THREE.MeshToonMaterial({ color, gradientMap: grad, ...extra });
+const ink = new THREE.MeshBasicMaterial({ color: 0x1a0f0c, side: THREE.BackSide });
+function outlined(mesh, w = 0.045) {
+  const o = new THREE.Mesh(mesh.geometry, ink);
+  o.scale.setScalar(1 + w);
+  mesh.add(o);
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  return mesh;
+}
+const addTo = (parent, m) => { parent.add(m); return m; };
+
+// ---------- sky ----------
+{
+  const g = new THREE.SphereGeometry(900, 32, 16);
+  const c = [];
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const t = Math.max(0, Math.min(1, p.getY(i) / 500 + 0.15));
+    const lo = new THREE.Color(0xf08a4b), mid = new THREE.Color(0x8a3f5c), hi = new THREE.Color(0x2b1d3d);
+    const col = t < 0.35 ? lo.clone().lerp(mid, t / 0.35) : mid.clone().lerp(hi, (t - 0.35) / 0.65);
+    c.push(col.r, col.g, col.b);
+  }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
+  scene.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false })));
+  scene.fog = new THREE.Fog(0x7a3a55, 90, 420);
+}
+
+// ---------- lights ----------
+scene.add(new THREE.HemisphereLight(0xffc9a8, 0x3a2030, 1.1));
+const sun = new THREE.DirectionalLight(0xffe0c0, 2.2);
+sun.position.set(-40, 70, 30); sun.castShadow = true;
+sun.shadow.mapSize.set(4096, 4096);
+Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 220 });
+sun.shadow.bias = -0.0005;
+scene.add(sun);
+const lavaLight = new THREE.PointLight(0xff6a1a, 900, 60, 1.6); lavaLight.position.set(0, 3, 0); scene.add(lavaLight);
+
+// ---------- volcano: rim + inner slope + outer flank (lathe, Y up) ----------
+// caldera.md: lava r 12.5 top -0.2 m; inner slope r 12.5 -> 17.3, z -0.2 -> 3.8 (~40 deg); flat rim to ~22.5 at 3.8; outside = drop.
+const RIM_Z = 3.8, LAVA_Z = -0.2;
+{
+  // outside the rim: a sheer cliff (fall zone), flank far below under ash cloud
+  const prof = [[12.3, LAVA_Z - 0.3], [12.5, LAVA_Z], [14.9, 1.8], [17.3, RIM_Z], [20, RIM_Z], [22.5, RIM_Z], [22.8, RIM_Z - 0.5], [23.1, -6], [23.6, -16], [25, -24], [32, -30], [50, -38], [80, -50], [130, -66], [220, -90]];
+  const segs = 160;
+  const pos = [], col = [], idx = [];
+  const rows = [];
+  // densify profile
+  const P = [];
+  for (let k = 0; k < prof.length - 1; k++) { const [r0, z0] = prof[k], [r1, z1] = prof[k + 1]; const n = Math.max(2, Math.ceil(Math.hypot(r1 - r0, z1 - z0) / 1.2)); for (let j = 0; j < n; j++) P.push([r0 + (r1 - r0) * j / n, z0 + (z1 - z0) * j / n]); }
+  P.push(prof.at(-1));
+  for (let a = 0; a <= segs; a++) {
+    const th = (a / segs) * Math.PI * 2, cs = Math.cos(th), sn = Math.sin(th);
+    for (let k = 0; k < P.length; k++) {
+      let [r, z] = P[k];
+      const outer = r > 23.4, flat = r >= 17.3 && r <= 22.6;
+      if (outer) { const n = vnoise(cs * r * 0.12 + 50, sn * r * 0.12 + 50); r += (n - 0.5) * 3; z += (vnoise(cs * r * 0.25, sn * r * 0.25) - 0.5) * 3.5 * Math.min(1, (r - 23) / 8); }
+      else if (!flat && r > 12.6) z += (vnoise(cs * 9, sn * 9 + k) - 0.5) * 0.15;
+      pos.push(cs * r, z, sn * r);
+      let c;
+      if (flat) c = new THREE.Color(0x8a7a6e).lerp(new THREE.Color(0x6b5a52), vnoise(cs * r * 0.6, sn * r * 0.6) * 0.7);
+      else if (r <= 17.3) c = new THREE.Color(0x4a3333).lerp(new THREE.Color(0xc0502a), Math.max(0, 1 - (r - 12.5) / 4.8) ** 2);
+      else if (r < 23.8) c = new THREE.Color(0x5a4440).lerp(new THREE.Color(0x3a2a2c), (Math.sin(z * 2.2) * 0.5 + 0.5) * 0.6);
+      else c = new THREE.Color(0x4b3a3a).lerp(new THREE.Color(0x2e2428), Math.min(1, (r - 23) / 90) + vnoise(cs * r * 0.3, sn * r * 0.3) * 0.3);
+      col.push(c.r, c.g, c.b);
+    }
+  }
+  const nP = P.length;
+  for (let a = 0; a < segs; a++) for (let k = 0; k < nP - 1; k++) { const i = a * nP + k, j = (a + 1) * nP + k; idx.push(i, j, i + 1, j, j + 1, i + 1); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx); g.computeVertexNormals();
+  const m = new THREE.Mesh(g, toon(0xffffff, { vertexColors: true }));
+  m.receiveShadow = true; m.castShadow = true;
+  scene.add(m);
+}
+
+// ---------- lava (r 12.5 + 0.1 overlap) ----------
+{
+  const g = new THREE.RingGeometry(0.01, 12.6, 128, 40);
+  g.rotateX(-Math.PI / 2);
+  const c = [], p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), z = p.getZ(i);
+    const crack = Math.abs(vnoise(x * 0.5, z * 0.5) - 0.5) < 0.06 ? 1 : 0;
+    const crust = vnoise(x * 0.35 + 9, z * 0.35) > 0.62 ? 1 : 0;
+    const col = new THREE.Color(0xffb02a).lerp(new THREE.Color(0xff4d12), vnoise(x * 0.2, z * 0.2));
+    if (crust && !crack) col.lerp(new THREE.Color(0x3a1e1a), 0.85);
+    c.push(col.r, col.g, col.b);
+  }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
+  const lava = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true }));
+  lava.position.y = LAVA_Z;
+  scene.add(lava);
+}
+
+// ---------- X bridges: anchored on the flat rim, no rails, 3.2 m wide (two logs side by side) ----------
+// Ends rest on the flat rim (r 17.3+), stone abutments at both ends, stone piers from the lava.
+// NOTE: wider and longer than caldera.md (2.2 m x 28 m) on request; the design doc still has the old numbers.
+const BR_W = 3.2, BR_HALF = 19.5; // reaches r 19.5 -> 2.2 m onto the flat rim
+const plank = toon(0x9a6a3e), beam = toon(0x6a4426), stone = toon(0x6e605a);
+for (const yaw of [Math.PI / 4, -Math.PI / 4]) {
+  const br = new THREE.Group();
+  br.rotation.y = yaw;
+  const n = 52, L = BR_HALF * 2;
+  for (let k = 0; k < n; k++) {
+    const x = -BR_HALF + (k + 0.5) * (L / n);
+    const p = outlined(new THREE.Mesh(new THREE.BoxGeometry(L / n - 0.07, 0.24, BR_W * (0.97 + hash(k, yaw) * 0.06)), plank));
+    p.position.set(x, RIM_Z - 0.12 + (hash(yaw, k) - 0.5) * 0.03, (hash(k + 7, yaw) - 0.5) * 0.08);
+    br.add(p);
+  }
+  // two long beams under the deck
+  for (const side of [-1, 1]) {
+    const bm = outlined(new THREE.Mesh(new THREE.BoxGeometry(L, 0.45, 0.35), beam));
+    bm.position.set(0, RIM_Z - 0.46, side * (BR_W / 2 - 0.3)); br.add(bm);
+  }
+  // abutments: stone blocks the deck sits on, half buried in the rim
+  for (const end of [-1, 1]) {
+    const ab = outlined(new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.4, BR_W + 1.0), stone));
+    ab.position.set(end * (BR_HALF - 0.9), RIM_Z - 0.95, 0); br.add(ab);
+    for (const side of [-1, 1]) {
+      const r = outlined(new THREE.Mesh(new THREE.DodecahedronGeometry(0.55, 0), stone));
+      r.position.set(end * (BR_HALF - 1.6), RIM_Z - 0.1, side * (BR_W / 2 + 0.55)); r.rotation.set(1, 2, 3); br.add(r);
+    }
+  }
+  // stone piers standing in the lava
+  for (const x of [-9, 9]) {
+    const pier = outlined(new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.25, RIM_Z - LAVA_Z + 0.4, 8), stone));
+    pier.position.set(x, (RIM_Z + LAVA_Z) / 2 - 0.45, 0); br.add(pier);
+    const glow = new THREE.Mesh(new THREE.TorusGeometry(1.3, 0.12, 6, 16), new THREE.MeshBasicMaterial({ color: 0xffa040 }));
+    glow.rotation.x = Math.PI / 2; glow.position.set(x, LAVA_Z + 0.05, 0); br.add(glow);
+  }
+  scene.add(br);
+}
+// central pier under the crossing
+{
+  const c = outlined(new THREE.Mesh(new THREE.CylinderGeometry(1.6, 2.1, RIM_Z - LAVA_Z + 0.4, 10), stone));
+  c.position.set(0, (RIM_Z + LAVA_Z) / 2 - 0.45, 0); scene.add(c);
+  const glow = new THREE.Mesh(new THREE.TorusGeometry(2.2, 0.14, 6, 20), new THREE.MeshBasicMaterial({ color: 0xffa040 }));
+  glow.rotation.x = Math.PI / 2; glow.position.set(0, LAVA_Z + 0.05, 0); scene.add(glow);
+}
+
+// ---------- log characters (capsule r 0.42, half-height 0.96) ----------
+function makeLog(mood = 'scared') {
+  const g = new THREE.Group();
+  const bark = toon(0x7a4a28), wood = toon(0xd9a86c), ring = toon(0xb07a46), skin = toon(0xe8b78a);
+  const body = outlined(new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.45, 1.3, 14), bark)); body.position.y = 1.05; g.add(body);
+  const front = outlined(new THREE.Mesh(new THREE.CylinderGeometry(0.43, 0.46, 1.2, 14, 1, true, -0.75, 1.5), wood), 0.0); front.position.y = 1.05; g.add(front);
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(0.41, 0.41, 0.04, 20), wood); top.position.y = 1.72; g.add(top);
+  for (const r of [0.28, 0.16]) { const t = new THREE.Mesh(new THREE.TorusGeometry(r, 0.018, 4, 24), ring); t.rotation.x = Math.PI / 2; t.position.y = 1.745; g.add(t); }
+  for (const sx of [-0.15, 0.15]) {
+    const e = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff })); e.position.set(sx, 1.25, 0.4); g.add(e);
+    const pu = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 6), new THREE.MeshBasicMaterial({ color: 0x111111 })); pu.position.set(sx, 1.25, 0.48); g.add(pu);
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.035, 0.03), new THREE.MeshBasicMaterial({ color: 0x3a2214 }));
+    brow.position.set(sx, 1.4, 0.44); brow.rotation.z = (mood === 'angry' ? -1 : 1) * Math.sign(sx) * 0.35; g.add(brow);
+  }
+  for (const sx of [-0.18, 0.18]) { const leg = outlined(new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.42, 8), bark)); leg.position.set(sx, 0.21, 0); g.add(leg); }
+  for (const sx of [-1, 1]) {
+    const arm = outlined(new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.55, 8), bark)); arm.position.set(sx * 0.62, 1.05, 0.05); arm.rotation.z = sx * (mood === 'angry' ? 1.0 : 1.9); g.add(arm);
+    const fist = outlined(new THREE.Mesh(new THREE.SphereGeometry(0.12, 10, 8), skin)); fist.position.set(sx * 0.88, mood === 'angry' ? 0.95 : 1.28, 0.1); g.add(fist);
+  }
+  return g;
+}
+const polar = (r, deg) => [r * Math.cos((deg * Math.PI) / 180), r * Math.sin((deg * Math.PI) / 180)];
+const logs = [];
+function placeLog(x, z, faceX, faceZ, mood, y = RIM_Z) { const l = makeLog(mood); l.position.set(x, y, z); l.lookAt(faceX, y, faceZ); scene.add(l); logs.push(l); return l; }
+// spawns N/E/S/W at r 18 (caldera.md), plus one on the bridge
+const [nx, nz] = polar(18, -90), [ex, ez] = polar(18, 10), [wx, wz] = polar(18, 160);
+placeLog(nx, nz, 0, 0, 'angry');
+const victim = placeLog(ex, ez, 0, 0, 'scared');
+placeLog(wx, wz, ex, ez, 'angry');
+// two logs side by side on one bridge (shows the 3.2 m width), shoving each other
+{
+  const yaw = Math.PI / 4, c = Math.cos(yaw), sn = Math.sin(yaw);
+  const at = (along, side) => [along * c + side * sn, -along * sn + side * c];
+  const [ax, az] = at(-8, -0.75), [bx2, bz2] = at(-8, 0.75);
+  placeLog(ax, az, bx2, bz2, 'angry');
+  const pushed = placeLog(bx2, bz2, ax, az, 'scared');
+  pushed.rotation.z += 0.25; // leaning toward the edge
+}
+
+// victim is hit: lifted, tilted, on fire, flying outward
+victim.position.y += 1.6; victim.position.x += 1.2; victim.rotation.z = -0.7; victim.rotation.x = 0.3;
+function fire(parent, size = 1) {
+  const f = new THREE.Group();
+  const cols = [0xffe36a, 0xffa22a, 0xff5a1a];
+  for (let k = 0; k < 9; k++) {
+    const c = new THREE.Mesh(new THREE.ConeGeometry(0.22 * size * (1 - k * 0.06), 0.9 * size * (0.7 + rnd() * 0.6), 6), new THREE.MeshBasicMaterial({ color: cols[k % 3], transparent: true, opacity: 0.92 }));
+    const a = rnd() * Math.PI * 2, r = rnd() * 0.3 * size;
+    c.position.set(Math.cos(a) * r, 0.4 * size + rnd() * 0.4 * size, Math.sin(a) * r);
+    c.rotation.set((rnd() - 0.5) * 0.5, 0, (rnd() - 0.5) * 0.5);
+    f.add(c);
+  }
+  parent.add(f);
+  return f;
+}
+const vf = fire(victim, 1.3); vf.position.y = 1.5;
+const pl = new THREE.PointLight(0xff7a2a, 120, 12, 2); pl.position.set(0, 1.6, 0); victim.add(pl);
+
+// ---------- lava bombs thrown out of the crater (ballistic arcs from the lava to the rim) ----------
+function arcPoint(from, to, apex, t) {
+  return new THREE.Vector3(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t + 4 * apex * t * (1 - t), from.z + (to.z - from.z) * t);
+}
+function bomb(from, to, apex, t, r) {
+  const g = new THREE.Group();
+  const core = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), new THREE.MeshBasicMaterial({ color: 0xffa030 }));
+  const crust = outlined(new THREE.Mesh(new THREE.IcosahedronGeometry(r * 1.02, 0), toon(0x3a2020, { transparent: true, opacity: 0.85 })), 0.06);
+  g.add(core, crust);
+  g.position.copy(arcPoint(from, to, apex, t));
+  g.add(new THREE.PointLight(0xff8a30, 80 * r, 14, 2));
+  scene.add(g);
+  // faint dotted path of the whole arc so it reads as thrown from the crater
+  for (let k = 0; k <= 40; k++) {
+    const tt = k / 40;
+    const d = new THREE.Mesh(new THREE.SphereGeometry(0.09, 6, 4), new THREE.MeshBasicMaterial({ color: 0xffd080, transparent: true, opacity: tt <= t ? 0.55 : 0.22, depthWrite: false }));
+    d.position.copy(arcPoint(from, to, apex, tt)); scene.add(d);
+  }
+  // trail: glowing blobs back along the arc, fading into smoke
+  for (let k = 1; k <= 14; k++) {
+    const tt = t - k * 0.022;
+    if (tt <= 0) break;
+    const f = k / 14;
+    const m = new THREE.Mesh(new THREE.IcosahedronGeometry(r * (0.85 - f * 0.4), 0), new THREE.MeshBasicMaterial({ color: f < 0.45 ? 0xff7a2a : 0x4a3a40, transparent: true, opacity: 0.65 - f * 0.45, depthWrite: false }));
+    m.position.copy(arcPoint(from, to, apex, tt));
+    scene.add(m);
+  }
+  return g;
+}
+const crater = (x, z) => new THREE.Vector3(x, LAVA_Z, z);
+const rimAt = (r, deg) => { const [x, z] = polar(r, deg); return new THREE.Vector3(x, RIM_Z, z); };
+// the one that just hit the victim: at the end of its arc, on the rim
+bomb(crater(-2, 1), rimAt(17.6, 6), 16, 0.97, 0.9);
+bomb(crater(1, -2), rimAt(20, 120), 20, 0.45, 1.1);   // near the top of its arc
+bomb(crater(0, 2), rimAt(19, -60), 14, 0.25, 0.8);    // just leaving the crater
+bomb(crater(-1, -1), rimAt(21, 215), 18, 0.7, 0.9);   // coming down toward the far rim
+bomb(crater(2, 0), rimAt(22, 300), 22, 0.12, 0.7);    // bursting out of the lava
+// eruption burst at the crater mouth
+{
+  for (let k = 0; k < 14; k++) {
+    const a = (k / 14) * Math.PI * 2;
+    const c = new THREE.Mesh(new THREE.ConeGeometry(0.5, 3.5 + rnd() * 3, 5), new THREE.MeshBasicMaterial({ color: k % 2 ? 0xffd25a : 0xff7a2a, transparent: true, opacity: 0.85 }));
+    c.position.set(Math.cos(a) * 1.2, LAVA_Z + 1.8, Math.sin(a) * 1.2); c.rotation.z = -Math.cos(a) * 0.35; c.rotation.x = Math.sin(a) * 0.35; scene.add(c);
+  }
+}
+// splash where bombs leave the lava
+for (const [x, z] of [[-2, 1], [1, -2], [0, 2], [2, 0]]) {
+  for (let k = 0; k < 6; k++) { const a = rnd() * 6.28; const d = new THREE.Mesh(new THREE.IcosahedronGeometry(0.25 + rnd() * 0.2, 0), new THREE.MeshBasicMaterial({ color: 0xffc050 })); d.position.set(x + Math.cos(a) * 1.4, LAVA_Z + 0.4 + rnd() * 1.4, z + Math.sin(a) * 1.4); scene.add(d); }
+}
+// impact burst on the rim next to the victim
+{
+  const burst = new THREE.Group();
+  for (let k = 0; k < 10; k++) {
+    const a = (k / 10) * Math.PI * 2, c = new THREE.Mesh(new THREE.ConeGeometry(0.22, 1.6, 4), new THREE.MeshBasicMaterial({ color: k % 2 ? 0xfff07a : 0xff8a2a }));
+    c.position.set(Math.cos(a) * 1.0, 0.6, Math.sin(a) * 1.0); c.rotation.z = -Math.cos(a) * 1.2; c.rotation.x = Math.sin(a) * 1.2; burst.add(c);
+  }
+  const [bx, bz] = polar(17.6, 6);
+  burst.position.set(bx, RIM_Z, bz); scene.add(burst);
+  const scorch = new THREE.Mesh(new THREE.CircleGeometry(1.6, 18), new THREE.MeshBasicMaterial({ color: 0x1e1210, transparent: true, opacity: 0.7 }));
+  scorch.rotation.x = -Math.PI / 2; scorch.position.set(bx, RIM_Z + 0.02, bz); scene.add(scorch);
+  for (let k = 0; k < 6; k++) { const s = new THREE.Mesh(new THREE.IcosahedronGeometry(0.18, 0), new THREE.MeshBasicMaterial({ color: 0xffb040 })); const a = rnd() * 6.28; s.position.set(bx + Math.cos(a) * 2.2, RIM_Z + 0.6 + rnd() * 1.5, bz + Math.sin(a) * 2.2); scene.add(s); }
+}
+
+// ---------- eruption plume above the crater ----------
+{
+  const grey = [0x5a4a52, 0x6e5c62, 0x4a3c44];
+  for (let k = 0; k < 46; k++) {
+    const t = k / 46, y = 16 + t * 80, rr = 3 + t * 22;
+    const s = new THREE.Mesh(new THREE.IcosahedronGeometry(2.5 + t * 10 + rnd() * 3, 1), toon(grey[k % 3]));
+    const a = rnd() * 6.28, d = rnd() * rr * 0.6;
+    s.position.set(Math.cos(a) * d - 10 - t * 30, y, Math.sin(a) * d - 14 - t * 50);
+    s.receiveShadow = true;
+    scene.add(s);
+  }
+  // a column of glow rising from the lava, bending away behind the crater
+  for (let k = 0; k < 10; k++) { const t = k / 10; const s = new THREE.Mesh(new THREE.IcosahedronGeometry(1.2 + t * 2.5, 1), new THREE.MeshBasicMaterial({ color: 0xff8a3a, transparent: true, opacity: 0.5 - t * 0.3, depthWrite: false })); s.position.set(-t * 10 + (rnd() - 0.5) * 2, 2 + t * 16, -t * 14 + (rnd() - 0.5) * 2); scene.add(s); }
+}
+
+// ---------- dressing: rocks on the rim edge, charred trees on the flank ----------
+const rockM = toon(0x5e4e4a), charM = toon(0x2e2220), emberM = new THREE.MeshBasicMaterial({ color: 0xff6a2a });
+for (let k = 0; k < 26; k++) {
+  const a = (k / 26) * 360 + rnd() * 8, [x, z] = polar(22.2 + rnd() * 0.6, a);
+  const r = outlined(new THREE.Mesh(new THREE.DodecahedronGeometry(0.4 + rnd() * 0.7, 0), rockM)); r.position.set(x, RIM_Z + 0.2, z); r.rotation.set(rnd() * 3, rnd() * 3, rnd() * 3); scene.add(r);
+}
+function charTree(x, y, z, s) {
+  const g = new THREE.Group();
+  const trunk = outlined(new THREE.Mesh(new THREE.CylinderGeometry(0.12 * s, 0.3 * s, 4 * s, 7), charM)); trunk.position.y = 2 * s; g.add(trunk);
+  for (let k = 0; k < 4; k++) {
+    const b = outlined(new THREE.Mesh(new THREE.CylinderGeometry(0.04 * s, 0.1 * s, 1.8 * s, 5), charM));
+    const a = k * 1.7 + rnd(); b.position.set(Math.cos(a) * 0.5 * s, (2.2 + k * 0.5) * s, Math.sin(a) * 0.5 * s); b.rotation.set(Math.sin(a) * 0.9, 0, -Math.cos(a) * 0.9); g.add(b);
+  }
+  const e = new THREE.Mesh(new THREE.SphereGeometry(0.08 * s, 6, 4), emberM); e.position.set(0.1 * s, 3.2 * s, 0.1 * s); g.add(e);
+  g.position.set(x, y, z); g.rotation.z = (rnd() - 0.5) * 0.3; scene.add(g);
+}
+for (let k = 0; k < 40; k++) {
+  const a = rnd() * 360, r = 27 + rnd() * 45, [x, z] = polar(r, a);
+  const y = -27 - (r - 27) * 0.45; // approx flank height (under the ash)
+  charTree(x, y, z, 0.9 + rnd() * 1.3);
+}
+
+// ---------- fall zones: two narrow rock ledges over the drop (no rails) ----------
+const LEDGE_W = 3.0, LEDGE_L = 6.5;
+for (const deg of [335, 160]) {
+  const g = new THREE.Group();
+  g.rotation.y = -(deg * Math.PI) / 180;
+  const slab = outlined(new THREE.Mesh(new THREE.BoxGeometry(LEDGE_L, 1.2, LEDGE_W), toon(0x7d6c62)));
+  slab.position.set(22.2 + LEDGE_L / 2, RIM_Z - 0.6, 0); g.add(slab);
+  // tapering rock under the ledge so it reads as part of the cliff
+  const under = outlined(new THREE.Mesh(new THREE.ConeGeometry(LEDGE_W * 0.75, 8, 6), toon(0x4e3c3a)));
+  under.rotation.z = Math.PI; under.position.set(23.5 + LEDGE_L * 0.35, RIM_Z - 5.2, 0); g.add(under);
+  // crumbling tip
+  for (let k = 0; k < 4; k++) { const r = outlined(new THREE.Mesh(new THREE.DodecahedronGeometry(0.35 + rnd() * 0.3, 0), toon(0x6a5a52))); r.position.set(22.2 + LEDGE_L + 0.2, RIM_Z - 0.4 - rnd() * 0.8, (rnd() - 0.5) * LEDGE_W); g.add(r); }
+  scene.add(g);
+}
+// ash cloud below the rim: there is no floor to land on
+{
+  const ash = [0x6e5560, 0x5e4855, 0x7a6068];
+  for (let k = 0; k < 90; k++) {
+    const a = rnd() * Math.PI * 2, r = 28 + rnd() * 70;
+    const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(3 + rnd() * 5, 1), toon(ash[k % 3], { transparent: true, opacity: 0.92 }));
+    puff.scale.y = 0.45;
+    puff.position.set(Math.cos(a) * r, -17 - rnd() * 6, Math.sin(a) * r);
+    scene.add(puff);
+  }
+}
+// a log knocked off the edge, falling into the cloud
+{
+  const [fx, fz] = polar(28.5, 163); // just off the west ledge (160 deg)
+  const falling = makeLog('scared');
+  falling.position.set(fx, RIM_Z - 7, fz);
+  falling.rotation.set(0.9, 0.4, 1.4);
+  scene.add(falling);
+  for (let k = 1; k <= 5; k++) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.2, 0.06), new THREE.MeshBasicMaterial({ color: 0xfff0e0, transparent: true, opacity: 0.6 })); l.position.set(fx + (k - 3) * 0.35, RIM_Z - 4.6 + (k % 2) * 0.4, fz); scene.add(l); }
+}
+
+// ---------- camera ----------
+const cam = new THREE.PerspectiveCamera(view === 'play' ? 55 : 38, W / H, 0.1, 2000);
+if (view === 'play') { cam.position.set(nx + 2, RIM_Z + 5.5, nz - 9); cam.lookAt(4, RIM_Z, 2); }     // ~game camera: 10 m arm behind a log
+else if (view === 'edge') { const [cx, cz] = polar(34, 190), [tx, tz] = polar(26, 160); cam.position.set(cx, RIM_Z + 9, cz); cam.lookAt(tx, RIM_Z - 8, tz); }
+else if (view === 'top') { cam.position.set(0.01, 70, 0.01); cam.lookAt(0, 0, 0); }
+else { cam.position.set(24, 23, 33); cam.lookAt(1, 2, -2); }
+document.getElementById('cap').textContent = q.get('cap') || '칼데라 컨셉 · MapSmith에서 3D로 지어 렌더 (림·용암은 기획 장 치수, 다리는 폭 3.2 m·림에 얹힘)';
+renderer.render(scene, cam);
+document.body.dataset.ready = '1';
+</script>
+</body>
+</html>

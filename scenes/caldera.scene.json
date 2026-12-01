@@ -1,0 +1,358 @@
+{
+  "format": 1,
+  "name": "caldera",
+  "units": "m",
+  "style": "toon-warm",
+  "seed": 1234,
+  "parts": [
+    {
+      "id": "crater",
+      "part": "craterRing",
+      "params": {
+        "lavaR": 12.5,
+        "slopeTopR": 17.3,
+        "rimOuterR": 22.5,
+        "rimZ": 3.8,
+        "lavaZ": -0.2,
+        "cliffDepth": 22,
+        "flankR": 220
+      }
+    },
+    {
+      "id": "lava",
+      "part": "lava",
+      "at": [
+        0,
+        -0.2,
+        0
+      ],
+      "params": {
+        "radius": 12.6
+      }
+    },
+    {
+      "id": "bridge_ne",
+      "part": "bridge",
+      "yaw": 45,
+      "params": {
+        "length": 39,
+        "width": 3.2,
+        "deckZ": 3.8,
+        "rails": false,
+        "piers": 1,
+        "pierSpan": 9,
+        "centerPier": true
+      }
+    },
+    {
+      "id": "bridge_nw",
+      "part": "bridge",
+      "yaw": -45,
+      "params": {
+        "length": 39,
+        "width": 3.2,
+        "deckZ": 3.8,
+        "rails": false,
+        "piers": 1,
+        "pierSpan": 9
+      }
+    },
+    {
+      "id": "ledge_east",
+      "part": "ledge",
+      "params": {
+        "deg": 335,
+        "startR": 22.2,
+        "length": 6.5,
+        "width": 3.0,
+        "topZ": 3.8
+      }
+    },
+    {
+      "id": "ledge_west",
+      "part": "ledge",
+      "params": {
+        "deg": 160,
+        "startR": 22.2,
+        "length": 6.5,
+        "width": 3.0,
+        "topZ": 3.8
+      }
+    },
+    {
+      "id": "ash",
+      "part": "ashCloud",
+      "params": {
+        "count": 90,
+        "rMin": 28,
+        "rMax": 98,
+        "y": -17
+      }
+    },
+    {
+      "id": "rim_rocks",
+      "part": "scatter",
+      "params": {
+        "asset": "rim_rock",
+        "count": 26,
+        "rMin": 21.9,
+        "rMax": 22.5,
+        "scaleMin": 0.55,
+        "scaleMax": 1.45,
+        "variants": 4,
+        "avoidPlay": false,
+        "sink": 0.05
+      }
+    },
+    {
+      "id": "burnt_trees",
+      "part": "scatter",
+      "params": {
+        "asset": "burnt_tree",
+        "count": 40,
+        "rMin": 27,
+        "rMax": 72,
+        "scaleMin": 0.9,
+        "scaleMax": 2.2,
+        "variants": 4,
+        "avoidPlay": true
+      }
+    },
+    {
+      "id": "spawn_n",
+      "part": "spawnPoint",
+      "at": [
+        0,
+        3.8,
+        -18
+      ],
+      "params": {
+        "team": 1
+      }
+    },
+    {
+      "id": "spawn_e",
+      "part": "spawnPoint",
+      "at": [
+        18,
+        3.8,
+        0
+      ],
+      "params": {
+        "team": 2
+      }
+    },
+    {
+      "id": "spawn_s",
+      "part": "spawnPoint",
+      "at": [
+        0,
+        3.8,
+        18
+      ],
+      "params": {
+        "team": 3
+      }
+    },
+    {
+      "id": "spawn_w",
+      "part": "spawnPoint",
+      "at": [
+        -18,
+        3.8,
+        0
+      ],
+      "params": {
+        "team": 4
+      }
+    },
+    {
+      "id": "ref_n",
+      "part": "scaleRef",
+      "at": [
+        0,
+        3.8,
+        -18
+      ]
+    },
+    {
+      "id": "ref_e",
+      "part": "scaleRef",
+      "at": [
+        18,
+        3.8,
+        0
+      ]
+    },
+    {
+      "id": "ref_s",
+      "part": "scaleRef",
+      "at": [
+        0,
+        3.8,
+        18
+      ]
+    },
+    {
+      "id": "ref_w",
+      "part": "scaleRef",
+      "at": [
+        -18,
+        3.8,
+        0
+      ]
+    },
+    {
+      "id": "ref_bridge_a",
+      "part": "scaleRef",
+      "at": [
+        -6.19,
+        3.8,
+        4.6
+      ]
+    },
+    {
+      "id": "ref_bridge_b",
+      "part": "scaleRef",
+      "at": [
+        -4.6,
+        3.8,
+        6.19
+      ]
+    }
+  ],
+  "views": {
+    "hero": {
+      "pos": [
+        24,
+        23,
+        33
+      ],
+      "look": [
+        1,
+        2,
+        -2
+      ],
+      "fov": 38
+    },
+    "play": {
+      "pos": [
+        2,
+        9.3,
+        -27
+      ],
+      "look": [
+        4,
+        3.8,
+        2
+      ],
+      "fov": 55
+    },
+    "edge": {
+      "pos": [
+        -33.5,
+        12.8,
+        -5.9
+      ],
+      "look": [
+        -24.4,
+        -4.2,
+        8.9
+      ],
+      "fov": 38
+    },
+    "top": {
+      "pos": [
+        0.01,
+        70,
+        0.01
+      ],
+      "look": [
+        0,
+        0,
+        0
+      ],
+      "fov": 38
+    }
+  },
+  "notes": [
+    {
+      "text": "림·용암·안쪽 경사는 Bonkfire 기획 장(caldera.md) 치수 그대로: 용암 반지름 12.5 m, 경사 12.5→17.3 m (약 40°), 평평한 림 17.3~22.5 m, 림 높이 3.8 m.",
+      "parts": [
+        "crater",
+        "lava"
+      ]
+    },
+    {
+      "text": "다리는 공중에 뜬 느낌 대신 림 평평한 땅에 얹힘: 길이 39 m, 양끝 받침돌, 용암에서 올라온 돌기둥.",
+      "parts": [
+        "bridge_ne",
+        "bridge_nw"
+      ]
+    },
+    {
+      "text": "다리 난간 없음: 옆으로 떨어지기 쉽게.",
+      "parts": [
+        "bridge_ne",
+        "bridge_nw"
+      ]
+    },
+    {
+      "text": "다리 폭 3.2 m: 장작(캡슐 지름 0.84 m) 둘이 나란히 서도 남음. 기획 장 2.2 m와 다름.",
+      "parts": [
+        "bridge_ne",
+        "bridge_nw"
+      ]
+    },
+    {
+      "text": "낙사 구간: 림 바깥은 22 m 절벽과 화산재 구름. 난간 없는 바위 곶 2개(폭 3 m, 길이 6.5 m). 기획 장에 없는 새 제안.",
+      "parts": [
+        "crater",
+        "ash",
+        "ledge_east",
+        "ledge_west"
+      ]
+    },
+    {
+      "text": "용암 덩어리(분화구에서 솟아 림에 떨어짐)는 게임 로직이라 맵에 넣지 않음. 컨셉 그림에서만 분위기로 씀."
+    },
+    {
+      "text": "스폰 4곳: 동서남북 림 위 반지름 18 m (기획 장 스폰과 같은 자리).",
+      "parts": [
+        "spawn_n",
+        "spawn_e",
+        "spawn_s",
+        "spawn_w"
+      ]
+    },
+    {
+      "text": "탄 나무와 림 바위는 장면 에셋(burnt_tree, rim_rock)을 흩뿌린 것. 모양을 바꾸려면 에셋 값을 바꿈.",
+      "parts": [
+        "burnt_trees",
+        "rim_rocks"
+      ]
+    }
+  ],
+  "profile": "bonkfire",
+  "assets": {
+    "burnt_tree": {
+      "gen": "charredTree",
+      "params": {
+        "height": 4,
+        "girth": 0.3,
+        "branches": 4,
+        "spread": 0.9,
+        "embers": 1
+      }
+    },
+    "rim_rock": {
+      "gen": "rock",
+      "params": {
+        "size": 0.75,
+        "flat": 0.8,
+        "lumps": 1,
+        "jag": 0.15
+      }
+    }
+  }
+}

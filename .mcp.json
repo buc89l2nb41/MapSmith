@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "mapsmith": { "command": "node", "args": ["server/mcp.mjs"] }
+  }
+}

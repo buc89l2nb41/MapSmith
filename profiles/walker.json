@@ -1,0 +1,52 @@
+{
+  "name": "walker",
+  "label": "사람 크기 걷기 (게임 없는 시험 맵용)",
+  "source": "MapSmith 시험용: 사람 키 1.8 m, 계단 한 칸, 걷기 편한 경사",
+  "units": {
+    "scene": "m",
+    "engine": "cm"
+  },
+  "capsule": {
+    "radius": 0.35,
+    "halfHeight": 0.9
+  },
+  "walkableDeg": 35,
+  "stepHeight": 0.3,
+  "abreast": {
+    "count": 2,
+    "edgeMargin": 0.3,
+    "parts": []
+  },
+  "fallDepth": 8,
+  "fallProbe": {
+    "outsideRimStep": 3,
+    "ledgeOffset": 0.6
+  },
+  "maxPlayDiameter": 120,
+  "hazardMaterials": [],
+  "budget": {
+    "tris": 400000
+  },
+  "camera": {
+    "arm": 8,
+    "note": "3인칭, 시험용"
+  },
+  "bake": {
+    "lodCells": [
+      0,
+      1.2,
+      3
+    ],
+    "assetLodRel": [
+      0,
+      0.12,
+      0.3
+    ],
+    "collisionCell": 0.2,
+    "collisionCellSolid": 0.6,
+    "collisionMargin": 2,
+    "collisionTolerance": 0.12,
+    "probeStep": 1
+  },
+  "requireSpawns": false
+}

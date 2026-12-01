@@ -1,0 +1,442 @@
+// Editor server: static files + small JSON API + SSE. Holds the current spec so the MCP server and the editor share it.
+//   node server/server.mjs [--port 5190]
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+import { generateMap } from '../src/core/generate.js';
+import { normalizeSpec, validateSpec, merge, PRESETS, RANGES, LABELS, RES_OPTIONS, DEFAULT_SPEC } from '../src/core/spec.js';
+import { runChecks } from '../src/check/checks.js';
+import { renderTopdown } from '../src/render/topdown.js';
+import { encodePNG } from '../src/export/png.js';
+import { writeExport } from '../src/export/export.mjs';
+import { normalizeScene, validateScene, buildScene } from '../src/scene/scene.js';
+import { applyOps, partCatalog } from '../src/scene/patch.js';
+import { runSceneChecks } from '../src/scene/checks.js';
+import { loadUserGenerators } from '../src/scene/assets/user.mjs';
+import { loadUserParts } from '../src/scene/partsUser.mjs';
+import { userParts } from '../src/scene/partgen.js';
+import { generatorCatalog, checkAsset } from '../src/scene/assets/registry.js';
+import { renderScene, renderShowcase, renderMaterialStats } from './scene-renderer.mjs';
+import { writeBake } from '../src/bake/write.mjs';
+import { newBrief, normalizeBrief, applyAnswer, nextStep, confirmGate, reopen, guideText } from '../src/scene/brief.js';
+import { addRef, refPalette, refLayout, refCompare, sceneSketch, materialStats } from '../src/ref/refs.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const argPort = process.argv.indexOf('--port');
+const PORT = Number(argPort > 0 ? process.argv[argPort + 1] : process.env.MAPSMITH_PORT || 5190);
+
+let spec = normalizeSpec(PRESETS.field);
+// current scene (scene editor). Starts from scenes/caldera.scene.json if present.
+const SCENE_DIR = path.join(ROOT, 'scenes');
+let sceneDoc = (() => { try { return normalizeScene(JSON.parse(fs.readFileSync(path.join(SCENE_DIR, 'caldera.scene.json'), 'utf8'))); } catch { return normalizeScene({ name: 'empty', parts: [] }); } })();
+let version = 1;
+let cache = null; // { key, map, checks }
+const clients = new Set();
+let sceneSel = null;
+let genReport = await loadUserGenerators(ROOT);
+let partReport = await loadUserParts(ROOT);
+sceneDoc = normalizeScene(sceneDoc); // user parts are known now: clamp their params
+const loadProfile = (name) => { try { return name ? JSON.parse(fs.readFileSync(path.join(ROOT, 'profiles', `${String(name).replace(/[^a-zA-Z0-9_-]/g, '')}.json`), 'utf8')) : null; } catch { return null; } };
+const checkScene = (sc, built) => { const prof = loadProfile(sc.profile); return prof ? runSceneChecks(sc, prof, built) : null; };
+const checkSummary = (c) => c && { ok: c.ok, passed: c.passed, total: c.total, items: c.items.map(({ id, label, value, unit, limit, pass, info, parts, detail }) => ({ id, label, value, unit, limit, pass, info, parts, detail })) };          // part the person picked in the scene editor (shared with agents)
+// briefs (M8): scenes/<name>.brief.json — the step guide for making a map with a person
+const BNL = String.fromCharCode(10);
+const briefFile = (name) => path.join(SCENE_DIR, `${String(name).replace(/[^a-zA-Z0-9_-]/g, '_')}.brief.json`);
+const loadBrief = (name) => { try { return normalizeBrief(JSON.parse(fs.readFileSync(briefFile(name), 'utf8'))); } catch { return null; } };
+function saveBrief(b) { fs.mkdirSync(SCENE_DIR, { recursive: true }); fs.writeFileSync(briefFile(b.name), JSON.stringify(b, null, 2) + BNL); broadcast({ type: 'brief', brief: b }); }
+const DEFAULT_VIEWS = { hero: { pos: [40, 34, 50], look: [0, 0, 0], fov: 38 }, play: { pos: [0, 12, -30], look: [0, 3, 0], fov: 55 }, top: { pos: [0.01, 90, 0.01], look: [0, 0, 0], fov: 38 } };
+function briefCtx(b) {
+  let sc = b.name === sceneDoc.name ? sceneDoc : null;
+  if (!sc) try { sc = normalizeScene(JSON.parse(fs.readFileSync(path.join(ROOT, b.scene), 'utf8'))); } catch {}
+  if (!sc) return { sceneExists: false, sceneHash: null, walkParts: 0, checks: null, baked: b.baked };
+  const built = buildScene(sc);
+  const c = checkScene(sc, built);
+  return { sceneExists: true, sceneHash: built.hash, walkParts: built.pieces.filter((x) => x.role === 'walk').length, checks: c && { ok: c.ok, failed: c.items.filter((i) => !i.pass && !i.info).map((i) => i.label) }, baked: b.baked };
+}
+function briefGuide(name) {
+  const b = loadBrief(name);
+  if (!b) return null;
+  const r = nextStep(b, briefCtx(b), new Date().toISOString());
+  if (r.moved.length) saveBrief(r.brief);
+  return { brief: r.brief, guide: r.guide, moved: r.moved, text: guideText(r.brief.name, r.guide, r.moved) };
+}
+// pictures shown / bakes done for the open scene are written into its brief, so the guide knows what the person saw
+function briefMark(fn) { const b = loadBrief(sceneDoc.name); if (!b) return; fn(b); saveBrief(b); }
+const sceneHistory = [];      // previous scenes for undo (newest last)
+const pushHistory = () => { sceneHistory.push(structuredClone(sceneDoc)); if (sceneHistory.length > 100) sceneHistory.shift(); };
+const snapshots = new Map(); // id -> resolve
+
+function current() {
+  const key = JSON.stringify(spec);
+  if (cache?.key !== key) {
+    const map = generateMap(spec);
+    cache = { key, map, checks: runChecks(map) };
+  }
+  return cache;
+}
+function broadcast(ev) { const s = `data: ${JSON.stringify(ev)}\n\n`; for (const c of clients) c.write(s); if (ev.type === 'scene') agentOutputs(ev.source); }
+function setSpec(next, source) {
+  spec = normalizeSpec(next);
+  version++;
+  broadcast({ type: 'spec', spec, version, source });
+  return spec;
+}
+
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.glb': 'model/gltf-binary', '.svg': 'image/svg+xml' };
+function serveFile(res, file) {
+  fs.readFile(file, (err, data) => {
+    if (err) { res.writeHead(404); res.end('not found'); return; }
+    res.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-store' });
+    res.end(data);
+  });
+}
+const json = (res, code, v) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(v)); };
+const body = (req) => new Promise((ok, bad) => { let s = ''; req.on('data', (d) => { s += d; if (s.length > 4e6) req.destroy(); }); req.on('end', () => { try { ok(s ? JSON.parse(s) : {}); } catch (e) { bad(e); } }); });
+const summary = ({ map, checks }) => ({
+  hash: map.hash, generateMs: map.totalMs, timings: map.timings, size_m: map.size, res: map.res,
+  pois: map.pois.map(({ id, type, label, x, y, z }) => ({ id, type, label, x, y, z })), roads: map.roads.length, instances: map.instances.length,
+  checks: { ok: checks.ok, passed: checks.passed, total: checks.total, items: checks.items.map(({ plan, ...rest }) => rest) },
+});
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x');
+  const p = url.pathname;
+  try {
+    if (p === '/api/meta') return json(res, 200, { ranges: RANGES, labels: LABELS, presets: PRESETS, resOptions: RES_OPTIONS, defaults: DEFAULT_SPEC });
+    if (p === '/api/spec' && req.method === 'GET') return json(res, 200, { spec, version });
+    if (p === '/api/spec' && req.method === 'POST') {
+      const b = await body(req);
+      const errs = validateSpec(b.spec);
+      if (errs.length && b.strict) return json(res, 400, { errors: errs });
+      setSpec(b.spec, b.source || 'api');
+      return json(res, 200, { spec, version, warnings: errs });
+    }
+    if (p === '/api/patch' && req.method === 'POST') {
+      const b = await body(req);
+      const errs = validateSpec(merge(spec, b.patch));
+      setSpec(merge(spec, b.patch), b.source || 'api');
+      return json(res, 200, { spec, version, warnings: errs });
+    }
+    if (p === '/api/preset' && req.method === 'POST') {
+      const b = await body(req);
+      if (!PRESETS[b.name]) return json(res, 400, { error: `없는 프리셋입니다: ${b.name}` });
+      setSpec(PRESETS[b.name], b.source || 'api');
+      return json(res, 200, { spec, version });
+    }
+    if (p === '/api/scene' && req.method === 'GET') return json(res, 200, { scene: sceneDoc, selected: sceneSel, history: sceneHistory.length });
+    if (p === '/api/scene/parts') return json(res, 200, { parts: partCatalog() });
+    if (p === '/api/assets' && req.method === 'GET') {
+      const checks = Object.fromEntries(Object.entries(sceneDoc.assets).map(([id, a]) => [id, checkAsset(a.gen, a.params, sceneDoc.style)]));
+      return json(res, 200, { generators: generatorCatalog(), userFiles: genReport, sceneAssets: sceneDoc.assets, checks });
+    }
+    if (p === '/api/assets/reload' && req.method === 'POST') {
+      genReport = await loadUserGenerators(ROOT);
+      broadcast({ type: 'generators', report: genReport });
+      broadcast({ type: 'scene', scene: sceneDoc, source: 'generators' });
+      return json(res, 200, { report: genReport, generators: generatorCatalog().map((g) => g.name) });
+    }
+    if (p === '/api/assets/render' && req.method === 'POST') {
+      const b = await body(req);
+      if (!sceneDoc.assets[b.id]) return json(res, 400, { error: `장면에 없는 에셋입니다: ${b.id}. 있는 에셋: ${Object.keys(sceneDoc.assets).join(', ') || '없음'}` });
+      const r = await renderShowcase(PORT, sceneDoc, b.id);
+      return json(res, 200, { ms: r.ms, jpeg: r.jpeg.toString('base64'), check: checkAsset(sceneDoc.assets[b.id].gen, sceneDoc.assets[b.id].params, sceneDoc.style) });
+    }
+    if (p === '/api/assets/user') return json(res, 200, { files: genReport.filter((r) => r.ok).map((r) => r.file) });
+    if (p === '/api/parts/user') return json(res, 200, { files: partReport.filter((r) => r.ok).map((r) => r.file) });
+    if (p === '/api/parts/reload' && req.method === 'POST') {
+      partReport = await loadUserParts(ROOT);
+      sceneDoc = normalizeScene(sceneDoc);
+      broadcast({ type: 'generators', report: partReport });
+      return json(res, 200, { report: partReport, parts: userParts() });
+    }
+    if (p === '/api/scene/check') {
+      const c = checkScene(sceneDoc, buildScene(sceneDoc));
+      if (!c) return json(res, 400, { error: `게임 프로필을 찾지 못했습니다: ${sceneDoc.profile || '(장면에 profile 없음)'} — profiles/ 폴더` });
+      return json(res, 200, { ...checkSummary(c), ms: c.ms, points: c.items.filter((i) => !i.pass).flatMap((i) => i.points) });
+    }
+    if (p === '/api/scene/patch' && req.method === 'POST') {
+      const b = await body(req);
+      const r = applyOps(sceneDoc, b.ops);
+      if (r.changes.length) { pushHistory(); sceneDoc = r.scene; broadcast({ type: 'scene', scene: sceneDoc, source: b.source || 'api', select: b.select || null }); if (b.select) sceneSel = b.select; }
+      const built = buildScene(sceneDoc);
+      return json(res, 200, { changes: r.changes, errors: r.errors, warnings: validateScene(sceneDoc), hash: built.hash, stats: built.stats, history: sceneHistory.length, checks: checkSummary(checkScene(sceneDoc, built)) });
+    }
+    if (p === '/api/scene/undo' && req.method === 'POST') {
+      if (!sceneHistory.length) return json(res, 200, { undone: false, message: '되돌릴 것이 없습니다.' });
+      sceneDoc = sceneHistory.pop();
+      broadcast({ type: 'scene', scene: sceneDoc, source: 'undo' });
+      const built = buildScene(sceneDoc);
+      return json(res, 200, { undone: true, hash: built.hash, stats: built.stats, history: sceneHistory.length });
+    }
+    if (p === '/api/scene/select' && req.method === 'POST') {
+      const b = await body(req);
+      sceneSel = b.id || null;
+      if (b.source !== 'editor') broadcast({ type: 'scene-select', id: sceneSel });
+      return json(res, 200, { selected: sceneSel });
+    }
+    if (p === '/api/scene/render' && req.method === 'POST') {
+      const b = await body(req);
+      const views = (b.views && b.views.length ? b.views : ['hero']).filter((v) => sceneDoc.views[v]);
+      if (!views.length) return json(res, 400, { error: `없는 각도입니다. 쓸 수 있는 각도: ${Object.keys(sceneDoc.views).join(', ')}` });
+      const r = await renderScene(PORT, sceneDoc, views, { w: Math.min(1920, b.w || 1280), h: Math.min(1080, b.h || 720), select: b.select ?? sceneSel });
+      briefMark((br) => { for (const v of views) br.shown[v] = r.hash; });
+      return json(res, 200, { hash: r.hash, loadMs: r.loadMs, shots: r.shots.map((x) => ({ view: x.view, ms: x.ms, jpeg: x.jpeg.toString('base64') })) });
+    }
+    if (p === '/api/scene' && req.method === 'POST') {
+      const b = await body(req);
+      const errs = validateScene(b.scene);
+      if (errs.length && b.strict) return json(res, 400, { errors: errs });
+      if (b.source !== 'render') pushHistory();
+      sceneDoc = normalizeScene(b.scene);
+      if (b.select) sceneSel = b.select;
+      broadcast({ type: 'scene', scene: sceneDoc, source: b.source || 'api', select: b.select || null });
+      const built = buildScene(sceneDoc);
+      return json(res, 200, { hash: built.hash, stats: built.stats, warnings: errs });
+    }
+    if (p === '/api/scene/bake' && req.method === 'POST') {
+      const prof = loadProfile(sceneDoc.profile);
+      const out = path.join(ROOT, 'exports', String(sceneDoc.name).replace(/[^a-zA-Z0-9_-]/g, '_'), 'bake');
+      const r = writeBake(sceneDoc, prof, out);
+      briefMark((br) => { const c = r.report.collisionMatch; br.baked = { at: new Date().toISOString(), hash: r.report.hash, pass: c.pass, holes: c.holes, maxDevM: c.maxDevM, dir: path.relative(ROOT, out).split(path.sep).join('/') }; });
+      return json(res, 200, { dir: path.relative(ROOT, out).split(path.sep).join('/'), report: r.report, files: r.files });
+    }
+    if (p === '/api/brief' && req.method === 'GET') {
+      const g = briefGuide(url.searchParams.get('name') || sceneDoc.name);
+      return g ? json(res, 200, g) : json(res, 404, { error: `브리프가 없습니다: ${url.searchParams.get('name') || sceneDoc.name}. brief_start로 시작합니다.` });
+    }
+    if (p === '/api/brief/start' && req.method === 'POST') {
+      const b = await body(req);
+      const name = String(b.name || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48);
+      if (!name) return json(res, 400, { error: 'name이 필요합니다 (영문·숫자·_·-).' });
+      let br = loadBrief(name), resumed = !!br;
+      const sceneRel = `scenes/${name}.scene.json`;
+      if (!br) { br = newBrief({ name, profile: b.profile && loadProfile(b.profile) ? b.profile : null, scene: sceneRel }); }
+      // open the brief's scene in the editor: the saved file if there is one, otherwise a new empty scene
+      let sc = null;
+      try { sc = normalizeScene(JSON.parse(fs.readFileSync(path.join(ROOT, br.scene), 'utf8'))); } catch {}
+      if (!sc) sc = normalizeScene({ name, profile: br.profile, parts: [], views: DEFAULT_VIEWS, notes: [] });
+      if (br.profile && !sc.profile) sc.profile = br.profile;
+      if (JSON.stringify(sc) !== JSON.stringify(sceneDoc)) { pushHistory(); sceneDoc = sc; broadcast({ type: 'scene', scene: sceneDoc, source: 'brief' }); }
+      if (!resumed) br.history.push({ at: new Date().toISOString(), to: 'concept', by: 'start' });
+      saveBrief(br);
+      const g = briefGuide(name);
+      return json(res, 200, { resumed, ...g, profiles: fs.readdirSync(path.join(ROOT, 'profiles')).filter((f) => f.endsWith('.json')).map((f) => f.replace(/\.json$/, '')) });
+    }
+    if (p === '/api/brief/answer' && req.method === 'POST') {
+      const b = await body(req);
+      const name = b.name || sceneDoc.name;
+      const br = loadBrief(name);
+      if (!br) return json(res, 404, { error: `브리프가 없습니다: ${name}` });
+      const r = applyAnswer(br, b, new Date().toISOString());
+      if (b.profile) {
+        if (!loadProfile(b.profile)) return json(res, 400, { error: `게임 프로필이 없습니다: ${b.profile} (profiles/ 폴더)` });
+        r.brief.profile = String(b.profile).replace(/[^a-zA-Z0-9_-]/g, '');
+        r.changes.push(`게임 프로필 ${r.brief.profile}`);
+        if (sceneDoc.name === name && sceneDoc.profile !== r.brief.profile) { pushHistory(); sceneDoc = normalizeScene({ ...sceneDoc, profile: r.brief.profile }); broadcast({ type: 'scene', scene: sceneDoc, source: 'brief' }); }
+      }
+      saveBrief(r.brief);
+      const g = briefGuide(name);
+      return json(res, 200, { changes: r.changes, warnings: r.warnings, ...g });
+    }
+    if (p === '/api/brief/confirm' && req.method === 'POST') {
+      const b = await body(req);
+      const name = b.name || sceneDoc.name;
+      const br = loadBrief(name);
+      if (!br) return json(res, 404, { error: `브리프가 없습니다: ${name}` });
+      const r = confirmGate(br, briefCtx(br), b, new Date().toISOString());
+      if (!r.ok) return json(res, 400, { error: r.error });
+      saveBrief(r.brief);
+      return json(res, 200, { message: r.message, ...briefGuide(name) });
+    }
+    if (p === '/api/brief/reopen' && req.method === 'POST') {
+      const b = await body(req);
+      const name = b.name || sceneDoc.name;
+      const br = loadBrief(name);
+      if (!br) return json(res, 404, { error: `브리프가 없습니다: ${name}` });
+      const r = reopen(br, b.reason, new Date().toISOString());
+      if (!r.ok) return json(res, 400, { error: r.error });
+      saveBrief(r.brief);
+      return json(res, 200, { message: r.message, ...briefGuide(name) });
+    }
+    // reference images (M9)
+    if (p.startsWith('/api/ref/') && req.method === 'POST') {
+      const b = await body(req);
+      const br = loadBrief(b.name || sceneDoc.name);
+      const pick = () => {
+        if (b.ref) { const r = br?.refs.find((x) => x.id === b.ref); if (!r) throw new Error(`브리프에 없는 참고 이미지입니다: ${b.ref}. 있는 것: ${(br?.refs || []).map((x) => x.id).join(', ') || '없음'}`); return r; }
+        if (b.file) return { file: b.file, kind: b.kind === 'topdown' ? 'topdown' : 'perspective' };
+        throw new Error('ref(브리프의 참고 이미지 id)나 file이 필요합니다.');
+      };
+      const b64 = (imgs) => Object.fromEntries(Object.entries(imgs).map(([k, v]) => [k, v.toString('base64')]));
+      try {
+        if (p === '/api/ref/add') {
+          if (!br) return json(res, 400, { error: '브리프가 없습니다. brief_start로 먼저 시작합니다.' });
+          const r = await addRef(ROOT, br.name, b.file, b.kind);
+          const a2 = applyAnswer(br, { refs: [{ file: r.file, kind: r.kind, note: b.note }] }, new Date().toISOString());
+          saveBrief(a2.brief);
+          const added = a2.brief.refs.find((x) => x.file === r.file);
+          return json(res, 200, { ref: added, size: [r.w, r.h] });
+        }
+        if (p === '/api/ref/palette') {
+          const view = b.view || 'hero';
+          const stats = sceneDoc.views[view] ? await materialStats(await renderMaterialStats(PORT, sceneDoc, view)) : null;
+          const r = await refPalette(ROOT, pick().file, sceneDoc, b.k || 6, stats);
+          return json(res, 200, { ...r.info, view: stats ? view : null, images: b64(r.images) });
+        }
+        if (p === '/api/ref/layout') { const r = await refLayout(ROOT, pick().file, sceneDoc, Number(b.sizeM) || 100, { ...(b.treeGen ? { treeGen: b.treeGen } : {}), ...(b.rockGen ? { rockGen: b.rockGen } : {}) }); return json(res, 200, { ...r.info, images: b64(r.images) }); }
+        if (p === '/api/ref/compare') {
+          const rf = pick();
+          const render = async (sc, v, size) => (await renderScene(PORT, sc, [v], { ...size, select: null })).shots[0].jpeg;
+          const r = await refCompare(ROOT, rf.file, b.kind || rf.kind, sceneDoc, { view: b.view || 'hero', sizeM: Number(b.sizeM) || 100, render });
+          const h = buildScene(sceneDoc).hash;
+          briefMark((x) => { x.compared = { ...(x.compared || {}), [h]: { ref: rf.id || rf.file, at: new Date().toISOString(), ...(r.info.overlap ? { overlap: r.info.overlap } : { paletteDistance: r.info.paletteDistance }) } }; });
+          return json(res, 200, { ...r.info, images: b64(r.images) });
+        }
+      } catch (e) { return json(res, 400, { error: String(e.message || e) }); }
+    }
+    if (p === '/api/scene/sketch') {
+      const r = sceneSketch(sceneDoc, Number(url.searchParams.get('sizeM')) || 100, Math.min(800, Number(url.searchParams.get('px')) || 400));
+      res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' });
+      return res.end(r.png);
+    }
+    if (p === '/api/scene/save' && req.method === 'POST') {
+      fs.mkdirSync(SCENE_DIR, { recursive: true });
+      const file = path.join(SCENE_DIR, `${sceneDoc.name}.scene.json`);
+      lastFileScene = JSON.stringify(sceneDoc);
+      fs.writeFileSync(file, JSON.stringify(sceneDoc, null, 2) + String.fromCharCode(10));
+      return json(res, 200, { file: path.relative(ROOT, file).split(path.sep).join('/') });
+    }
+    if (p === '/scene' || p === '/scene.html') return serveFile(res, path.join(ROOT, 'src/editor/scene.html'));
+    if (p === '/bakeview') return serveFile(res, path.join(ROOT, 'src/editor/bakeview.html'));
+    if (p === '/api/check') return json(res, 200, summary(current()));
+    if (p === '/api/render.png') {
+      const c = current();
+      const img = renderTopdown(c.map, { scale: Math.min(4, Math.max(1, Number(url.searchParams.get('scale')) || 2)), paths: url.searchParams.get('paths') === '0' ? null : c.checks.paths, base: url.searchParams.get('base') === '1' });
+      const png = encodePNG({ width: img.width, height: img.height, colorType: 6, bitDepth: 8, pixels: new Uint8Array(img.data.buffer) }, (b) => zlib.deflateSync(b));
+      res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' });
+      return res.end(png);
+    }
+    if (p === '/api/export' && req.method === 'POST') {
+      const b = await body(req);
+      const name = String(b.name || spec.name).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'map';
+      const c = current();
+      const r = writeExport(c.map, path.join(ROOT, 'exports', name), { checks: c.checks });
+      return json(res, 200, { dir: path.relative(ROOT, r.dir).replaceAll('\\', '/'), files: r.files, exportMs: r.exportMs, ok: r.checks.ok, passed: r.checks.passed, total: r.checks.total });
+    }
+    if (p === '/api/snapshot' && req.method === 'POST') {
+      // ask the open editor for a screenshot of its 3D view
+      if (!clients.size) return json(res, 409, { error: '열린 에디터가 없습니다. 브라우저에서 에디터를 열어 주세요.' });
+      const id = Math.random().toString(36).slice(2);
+      const b = await body(req);
+      const got = new Promise((ok) => { snapshots.set(id, ok); setTimeout(() => { if (snapshots.delete(id)) ok(null); }, 15000); });
+      broadcast({ type: 'snapshot', id, view: b.view || null });
+      const dataUrl = await got;
+      if (!dataUrl) return json(res, 504, { error: '에디터가 제때 답하지 않았습니다.' });
+      return json(res, 200, { dataUrl });
+    }
+    if (p.startsWith('/api/snapshot/') && req.method === 'POST') {
+      const id = p.split('/').pop();
+      const b = await body(req);
+      const ok = snapshots.get(id);
+      if (ok) { snapshots.delete(id); ok(b.dataUrl); }
+      return json(res, 200, { ok: !!ok });
+    }
+    if (p === '/api/events') {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+      res.write(`data: ${JSON.stringify({ type: 'spec', spec, version, source: 'hello' })}\n\n`);
+      clients.add(res);
+      const ping = setInterval(() => res.write(': ping\n\n'), 20000);
+      req.on('close', () => { clients.delete(res); clearInterval(ping); });
+      return;
+    }
+    // static
+    if (p === '/' || p === '/index.html') return serveFile(res, path.join(ROOT, 'src/editor/index.html'));
+    if (p.startsWith('/vendor/three/')) return serveFile(res, path.join(ROOT, 'node_modules/three', path.normalize(p.slice('/vendor/three/'.length)).replace(/^(\.\.[\\/])+/, '')));
+    if (p.startsWith('/src/') || p.startsWith('/exports/') || p.startsWith('/media/') || p.startsWith('/profiles/') || p.startsWith('/assets/gen/') || p.startsWith('/parts/gen/')) {
+      const f = path.join(ROOT, path.normalize(p).replace(/^(\.\.[\\/])+/, ''));
+      if (!f.startsWith(ROOT)) { res.writeHead(403); return res.end(); }
+      return serveFile(res, f);
+    }
+    res.writeHead(404); res.end('not found');
+  } catch (e) {
+    json(res, 500, { error: String(e?.message || e) });
+  }
+});
+// ---------- file workflow for agents without MCP (e.g. the MakerHub agent window) ----------
+// The agent edits scenes/<name>.scene.json (approval card); we reload it, update open editors, and write
+// scenes/.renders/<name>_<view>.jpg + <name>.status.json so the agent can Read what it changed.
+const AGENT_FILES = process.env.MAPSMITH_AGENT_FILES !== '0';
+const RENDER_DIR = path.join(SCENE_DIR, '.renders');
+const AGENT_VIEWS = ['hero', 'play', 'edge'];
+let lastFileScene = JSON.stringify(sceneDoc), agentBase = null, renderTimer = null;
+
+function diffScenes(a, b) {
+  const out = [], ia = new Map(a.parts.map((p) => [p.id, p])), ib = new Map(b.parts.map((p) => [p.id, p]));
+  for (const [id, p] of ib) {
+    const q = ia.get(id);
+    if (!q) { out.push(`추가: ${id} (${p.part})`); continue; }
+    for (const k of Object.keys(p.params)) if (JSON.stringify(p.params[k]) !== JSON.stringify(q.params[k])) out.push(`${id}.${k}: ${JSON.stringify(q.params[k])} → ${JSON.stringify(p.params[k])}`);
+    if (JSON.stringify(p.at) !== JSON.stringify(q.at)) out.push(`${id}.at: [${q.at}] → [${p.at}]`);
+    if (p.yaw !== q.yaw) out.push(`${id}.yaw: ${q.yaw} → ${p.yaw}`);
+    if (!!p.hidden !== !!q.hidden) out.push(`${id}: ${p.hidden ? '숨김' : '보임'}`);
+  }
+  for (const id of ia.keys()) if (!ib.has(id)) out.push(`삭제: ${id}`);
+  if (b.notes.length > a.notes.length) for (const n of b.notes.slice(a.notes.length)) out.push(`결정 기록: ${n.text}`);
+  return out;
+}
+
+function writeStatus(extra) {
+  try {
+    fs.mkdirSync(RENDER_DIR, { recursive: true });
+    const built = buildScene(sceneDoc);
+    const st = { updatedAt: new Date().toISOString(), scene: sceneDoc.name, hash: built.hash, checks: checkSummary(checkScene(sceneDoc, built)), tris: built.stats.tris, trisByRole: built.stats.trisByRole, parts: sceneDoc.parts.map((p) => p.id), selected: sceneSel, ...extra };
+    fs.writeFileSync(path.join(RENDER_DIR, `${sceneDoc.name}.status.json`), JSON.stringify(st, null, 2));
+  } catch (e) { console.error('status:', e.message); }
+}
+
+function agentOutputs(source) {
+  if (!AGENT_FILES || source === 'render') return;
+  clearTimeout(renderTimer);
+  renderTimer = setTimeout(async () => {
+    const changes = agentBase ? diffScenes(agentBase, sceneDoc) : [];
+    agentBase = structuredClone(sceneDoc);
+    const extra = { source, changes, warnings: validateScene(sceneDoc) };
+    try {
+      const r = await renderScene(PORT, sceneDoc, AGENT_VIEWS.filter((v) => sceneDoc.views[v]), { select: sceneSel });
+      fs.mkdirSync(RENDER_DIR, { recursive: true });
+      const files = [];
+      for (const x of r.shots) { const f = path.join(RENDER_DIR, `${sceneDoc.name}_${x.view}.jpg`); fs.writeFileSync(f, x.jpeg); files.push(path.relative(ROOT, f).split(path.sep).join('/')); }
+      // automatic renders for file-based agents are not counted as shown to the person (brief gates need an explicit render)
+      writeStatus({ ...extra, renders: files });
+    } catch (e) { writeStatus({ ...extra, renderError: String(e.message || e) }); }
+  }, 600);
+}
+
+if (AGENT_FILES) {
+  fs.mkdirSync(SCENE_DIR, { recursive: true });
+  const timers = new Map();
+  fs.watch(SCENE_DIR, (evt, file) => {
+    if (!file || !file.endsWith('.scene.json')) return;
+    clearTimeout(timers.get(file));
+    timers.set(file, setTimeout(() => {
+      const f = path.join(SCENE_DIR, file);
+      let text;
+      try { text = fs.readFileSync(f, 'utf8'); } catch { return; }
+      let raw;
+      try { raw = JSON.parse(text); } catch (e) { writeStatus({ source: 'file', file, error: `장면 파일 JSON을 읽지 못했습니다: ${e.message}` }); return; }
+      const next = normalizeScene(raw);
+      if (next.name !== sceneDoc.name && file !== `${sceneDoc.name}.scene.json`) return; // another scene file; not the open one
+      const key = JSON.stringify(next);
+      if (key === JSON.stringify(sceneDoc) || key === lastFileScene) return;
+      lastFileScene = key;
+      pushHistory();
+      sceneDoc = next;
+      console.log(`장면 파일이 바뀌어 다시 읽었습니다: ${file}`);
+      broadcast({ type: 'scene', scene: sceneDoc, source: 'file' });
+    }, 300));
+  });
+}
+
+server.listen(PORT, '127.0.0.1', () => { console.log(`MapSmith 에디터: http://127.0.0.1:${PORT}/`); if (AGENT_FILES) agentOutputs('start'); });

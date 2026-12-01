@@ -1,0 +1,23 @@
+{
+  "name": "mapsmith",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Seeded 3D field map tool: terrain, erosion, roads, placement, checker, engine-neutral export, MCP server, Unreal adapter.",
+  "scripts": {
+    "start": "node server/server.mjs",
+    "dev": "node server/server.mjs",
+    "mcp": "node server/mcp.mjs",
+    "makerhub": "node makerhub/server.ts",
+    "check": "node tools/check.mjs",
+    "export": "node tools/export.mjs",
+    "test": "node tools/selftest.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "playwright-core": "1.49",
+    "pngjs": "^7.0.0",
+    "three": "^0.170.0",
+    "zod": "^3.25.76"
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "name": "bonkfire",
+  "label": "Bonkfire (UE 5.4 파티 게임)",
+  "source": "Bonkfire 기획 문서 design/play/maps/caldera.md, classic.md (읽기만 함)",
+  "units": {
+    "scene": "m",
+    "engine": "cm"
+  },
+  "capsule": {
+    "radius": 0.42,
+    "halfHeight": 0.96
+  },
+  "walkableDeg": 44.8,
+  "stepHeight": 0.45,
+  "abreast": {
+    "count": 2,
+    "edgeMargin": 0.4,
+    "parts": [
+      "bridge"
+    ]
+  },
+  "fallDepth": 8,
+  "fallProbe": {
+    "outsideRimStep": 3,
+    "ledgeOffset": 0.6
+  },
+  "maxPlayDiameter": 50,
+  "hazardMaterials": [
+    "lava"
+  ],
+  "budget": {
+    "tris": 300000
+  },
+  "camera": {
+    "arm": 10,
+    "note": "3인칭 팔 길이 1000 uu. 맵 모양 검사에는 아직 안 씀."
+  },
+  "bake": {
+    "lodCells": [
+      0,
+      1.2,
+      3
+    ],
+    "assetLodRel": [
+      0,
+      0.12,
+      0.3
+    ],
+    "collisionCell": 0.2,
+    "collisionCellSolid": 0.6,
+    "collisionMargin": 2,
+    "collisionTolerance": 0.12,
+    "probeStep": 1.0
+  }
+}

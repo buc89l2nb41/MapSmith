@@ -1,0 +1,9 @@
+node_modules/
+outputs/
+exports/
+media/
+scenes/.renders/
+scenes/refs/
+scenes/park.*
+.claude/
+*.log
