@@ -157,16 +157,145 @@ export const STYLES = {
       prop: { maxTris: 1500, height: [0.1, 6], footprint: [0.2, 8] },
     },
   },
+  // high-quality volcano look ("graphics mod"): textured volcanic ground tinted by the parts' vertex colours,
+  // flowing lava shader, bloom on hot things, ambient occlusion, smoky dusk sky. Same material names. Drawn by
+  // look.js, which bakes carry along for three.js games. vcol: texture × vertex colour × colour.
+  'volcanic': {
+    label: '화산 · 고품질 (질감 · 흐르는 용암 · 빛 번짐)',
+    render: 'pbr',
+    skyMode: 'gradient',
+    bands: [0.5, 0.78, 1.0],
+    outline: { color: '#000000', width: 0 },
+    sky: ['#b8482a', '#5a1e2a', '#140c18'],
+    exposure: 0.8,
+    envIntensity: 0.35,
+    shadowExtent: 70,
+    fog: { color: '#3e1c22', near: 70, far: 380 },
+    light: { sun: '#ffc89a', sunIntensity: 2.4, sunDir: [-60, 38, 30], hemiSky: '#d87a5a', hemiGround: '#1e0e10', hemiIntensity: 0.4 },
+    bloom: { strength: 0.6, radius: 0.5, threshold: 1.0 },
+    lavaLight: 2.2,
+    embers: 260,
+    materials: {
+      rimAsh: { color: '#ffffff', kind: 'pbr', tex: 'ash', tile: 2.5, rough: 1, vcol: true, plain: '#8a7a6e' },
+      crater: { color: '#c8a898', kind: 'pbr', tex: 'scoria', tile: 2, rough: 0.95, vcol: true, vbright: 1.6, plain: '#4a3430' },
+      cliff: { color: '#ffffff', kind: 'pbr', tex: 'basalt', tile: 5, rough: 0.9, vcol: true, plain: '#5a4a46' },
+      ledge: { color: '#c8b8ac', kind: 'pbr', tex: 'basalt', tile: 2.5, rough: 0.9 },
+      rock: { color: '#9a8a84', kind: 'pbr', tex: 'basalt', tile: 1.6, rough: 0.85 },
+      stone: { color: '#a89890', kind: 'pbr', tex: 'basalt', tile: 1.6, rough: 0.9 },
+      lava: { color: '#ff7a20', kind: 'lavaFlow' },
+      lavaGlow: { color: '#ffb050', kind: 'glow', glow: 4 },
+      ember: { color: '#ff7a30', kind: 'glow', glow: 5 },
+      crystal: { color: '#ffa060', kind: 'glow', glow: 3 },
+      plank: { color: '#a07850', kind: 'pbr', tex: 'bark', tile: 2, rough: 0.85 },
+      beam: { color: '#6a4a30', kind: 'pbr', tex: 'bark', tile: 2, rough: 0.9 },
+      rope: { color: '#7a5a3a', kind: 'pbr', rough: 0.9 },
+      ref: { color: '#c09060', kind: 'pbr', tex: 'bark', tile: 1, rough: 0.8 },
+      char: { color: '#4a3a34', kind: 'pbr', tex: 'bark', tile: 1, rough: 0.95 },
+      trunk: { color: '#6a5040', kind: 'pbr', tex: 'bark', tile: 1.2, rough: 0.95 },
+      bark: { color: '#6a5040', kind: 'pbr', tex: 'bark', tile: 1.2, rough: 0.95 },
+      woodEnd: { color: '#b08050', kind: 'pbr', tex: 'bark', tile: 0.5, rough: 0.9 },
+      ash: { color: '#4a3c40', kind: 'pbr', rough: 1 },
+      leaf: { color: '#8a9a60', kind: 'pbr', tex: 'leaf', tile: 1.6, rough: 0.85 },
+      needle: { color: '#4a6048', kind: 'pbr', tex: 'leaf', tile: 1.2, rough: 0.9 },
+      grass: { color: '#a0a070', kind: 'pbr', tex: 'grass', tile: 3, rough: 0.95 },
+      grassBlade: { color: '#a8a878', kind: 'pbr', tex: 'grass', tile: 0.6, rough: 0.9 },
+      leafCard: { color: '#c8c8a0', kind: 'pbr', tex: 'leafCard', rough: 0.8 },
+      path: { color: '#b0a090', kind: 'pbr', tex: 'ash', tile: 2, rough: 1 },
+      pathDark: { color: '#80705f', kind: 'pbr', tex: 'soil', tile: 2, rough: 1 },
+      flowerPink: { color: '#c8466c', kind: 'pbr', rough: 0.7 },
+      flowerYellow: { color: '#e0b428', kind: 'pbr', rough: 0.7 },
+      bushLeaf: { color: '#8a9a68', kind: 'pbr', tex: 'leaf', tile: 1.2, rough: 0.85 },
+      lamp: { color: '#ffffff', kind: 'pbr', tex: 'metal', tile: 1, rough: 0.45, metal: 0.7 },
+      lampGlow: { color: '#fff2c8', kind: 'glow', glow: 3 },
+      building: { color: '#c0b8b0', kind: 'pbr', tex: 'facade', tile: 48, rough: 0.6, metal: 0.1 },
+      buildingDark: { color: '#8a8078', kind: 'pbr', tex: 'facade', tile: 48, rough: 0.6, metal: 0.1 },
+    },
+    assetRules: {
+      tree: { maxTris: 800, height: [1, 14], footprint: [0.2, 12] },
+      rock: { maxTris: 300, height: [0.1, 6], footprint: [0.2, 9] },
+      grass: { maxTris: 40, height: [0.05, 1.5], footprint: [0.05, 1.5] },
+      prop: { maxTris: 1500, height: [0.1, 6], footprint: [0.2, 8] },
+    },
+  },
 };
 export const DEFAULT_STYLE = 'toon-warm';
 
-// The scene's style with its own material colours (scene.palette { material: '#rrggbb' }, e.g. taken from a reference image).
+// Screen look values a person (editor "화면 효과") or an agent (op 'look') can tune per scene: scene.look { key: value }.
+// Each: label, group, range (or type 'color'), when(style) = shown for that style, get(style) = the style's own value,
+// set(style, v) = apply to a copy of the style. Look only: geometry, checks, bakes and the scene hash stay the same.
+const isPbr = (st) => st.render === 'pbr';
+const paintedSky = (st) => !isPbr(st) || st.skyMode === 'gradient';
+const hasLavaFlow = (st) => st.materials.lava?.kind === 'lavaFlow';
+const r1 = (v) => Math.round(v * 10) / 10;
+const sunAngles = (st) => {
+  if (isPbr(st) && st.skyMode !== 'gradient') return { el: st.sun?.elevation ?? 40, az: st.sun?.azimuth ?? 200 };
+  const [x, y, z] = st.light.sunDir, h = Math.hypot(x, z);
+  return { el: r1((Math.atan2(y, h) * 180) / Math.PI), az: r1((((Math.atan2(z, x) * 180) / Math.PI) + 360) % 360) };
+};
+const setSun = (st, el, az) => {
+  if (isPbr(st) && st.skyMode !== 'gradient') { st.sun = { ...(st.sun || {}), elevation: el, azimuth: az }; return; }
+  const e = (el * Math.PI) / 180, a = (az * Math.PI) / 180, d = 100;
+  st.light.sunDir = [Math.cos(e) * Math.cos(a) * d, Math.sin(e) * d, Math.cos(e) * Math.sin(a) * d];
+};
+const N = (group, label, min, max, step, get, set, when = () => true) => ({ group, label, min, max, step, get, set, when });
+const COL = (group, label, get, set, when = () => true) => ({ group, label, type: 'color', get, set, when });
+export const LOOK = {
+  exposure: N('빛', '밝기 (노출)', 0.3, 2, 0.05, (st) => st.exposure ?? 1, (st, v) => { st.exposure = v; }, isPbr),
+  sun: N('빛', '햇빛 세기', 0, 6, 0.1, (st) => st.light.sunIntensity, (st, v) => { st.light.sunIntensity = v; }),
+  sunEl: N('빛', '해 높이', 5, 85, 1, (st) => sunAngles(st).el, (st, v) => setSun(st, v, sunAngles(st).az)),
+  sunAz: N('빛', '해 방향', 0, 359, 1, (st) => sunAngles(st).az, (st, v) => setSun(st, sunAngles(st).el, v)),
+  ambient: N('빛', '주변 빛', 0, 2, 0.05, (st) => st.light.hemiIntensity, (st, v) => { st.light.hemiIntensity = v; }),
+  ao: N('빛', 'AO (구석·밑 그늘)', 0, 1, 0.05, (st) => st.ao ?? 0.9, (st, v) => { st.ao = v; }, isPbr),
+  bloom: N('빛 번짐', '세기', 0, 2.5, 0.05, (st) => st.bloom?.strength ?? 0, (st, v) => { st.bloom = { radius: 0.5, threshold: 1, ...(st.bloom || {}), strength: v }; }, isPbr),
+  bloomRadius: N('빛 번짐', '퍼짐', 0, 1.5, 0.05, (st) => st.bloom?.radius ?? 0.5, (st, v) => { st.bloom = { strength: 0, threshold: 1, ...(st.bloom || {}), radius: v }; }, isPbr),
+  bloomThreshold: N('빛 번짐', '빛나기 시작하는 밝기', 0.2, 3, 0.05, (st) => st.bloom?.threshold ?? 1, (st, v) => { st.bloom = { strength: 0, radius: 0.5, ...(st.bloom || {}), threshold: v }; }, isPbr),
+  fogColor: COL('안개·하늘', '안개 색', (st) => st.fog.color, (st, v) => { st.fog.color = v; }),
+  fogStart: N('안개·하늘', '안개 시작 (보는 곳 뒤 m)', 0, 200, 1, (st) => st.fogStart ?? 8, (st, v) => { st.fogStart = v; st.focusFog = true; }),
+  fogDepth: N('안개·하늘', '안개 깊이 (m)', 20, 1500, 10, (st) => Math.round(st.fogDepth ?? (st.fog.far - st.fog.near) * 0.8), (st, v) => { st.fogDepth = v; st.focusFog = true; }),
+  skyLow: COL('안개·하늘', '하늘 아래', (st) => st.sky[0], (st, v) => { st.sky[0] = v; }, paintedSky),
+  skyMid: COL('안개·하늘', '하늘 가운데', (st) => st.sky[1], (st, v) => { st.sky[1] = v; }, paintedSky),
+  skyHigh: COL('안개·하늘', '하늘 위', (st) => st.sky[2], (st, v) => { st.sky[2] = v; }, paintedSky),
+  lavaHeat: N('용암', '밝기', 0.2, 3, 0.05, (st) => st.lava?.heat ?? 1, (st, v) => { st.lava = { ...(st.lava || {}), heat: v }; }, hasLavaFlow),
+  lavaSpeed: N('용암', '흐르는 속도', 0, 4, 0.05, (st) => st.lava?.speed ?? 1, (st, v) => { st.lava = { ...(st.lava || {}), speed: v }; }, hasLavaFlow),
+  lavaCrack: N('용암', '균열 굵기', 0.3, 3, 0.05, (st) => st.lava?.crack ?? 1, (st, v) => { st.lava = { ...(st.lava || {}), crack: v }; }, hasLavaFlow),
+  lavaMelt: N('용암', '녹은 웅덩이', 0, 1, 0.05, (st) => st.lava?.melt ?? 0.5, (st, v) => { st.lava = { ...(st.lava || {}), melt: v }; }, hasLavaFlow),
+  lavaLight: N('용암', '용암 조명', 0, 5, 0.1, (st) => st.lavaLight ?? 1, (st, v) => { st.lavaLight = v; }),
+  embers: N('불티', '개수', 0, 1000, 10, (st) => st.embers ?? 0, (st, v) => { st.embers = v; }),
+  emberSize: N('불티', '크기', 0.05, 1, 0.01, (st) => st.emberSize ?? 0.22, (st, v) => { st.emberSize = v; }),
+  emberHeight: N('불티', '올라가는 높이 (m)', 2, 60, 1, (st) => st.emberHeight ?? 16, (st, v) => { st.emberHeight = v; }),
+};
+// scene.look cleaned: only known keys, numbers clamped to the range and step, colours #rrggbb
+export function normalizeLook(input) {
+  if (!input || typeof input !== 'object') return null;
+  const out = {};
+  for (const [k, v] of Object.entries(input)) {
+    const spec = LOOK[k];
+    if (!spec || v == null) continue;
+    if (spec.type === 'color') { if (/^#[0-9a-fA-F]{6}$/.test(String(v))) out[k] = String(v).toLowerCase(); continue; }
+    const n = Number(v);
+    if (!Number.isFinite(n)) continue;
+    out[k] = +(Math.round(Math.min(spec.max, Math.max(spec.min, n)) / spec.step) * spec.step).toFixed(4);
+  }
+  return Object.keys(out).length ? out : null;
+}
+// every look value that applies to this scene's style: { key: { ...spec, value, base, changed } } (for the editor and agents)
+export function lookTable(scene) {
+  const base = styleOf({ ...scene, look: null }), now = styleOf(scene), out = {};
+  for (const [k, spec] of Object.entries(LOOK)) if (spec.when(base)) out[k] = { group: spec.group, label: spec.label, type: spec.type || 'number', min: spec.min, max: spec.max, step: spec.step, base: spec.get(base), value: spec.get(now), changed: scene?.look?.[k] != null };
+  return out;
+}
+
+// The scene's style with its own material colours (scene.palette { material: '#rrggbb' }, e.g. taken from a reference image)
+// and screen look values (scene.look). Always a copy: callers may change it.
 export function styleOf(scene) {
   const base = STYLES[scene?.style] || STYLES[DEFAULT_STYLE];
-  const pal = scene?.palette;
-  if (!pal || !Object.keys(pal).length) return base;
-  const materials = { ...base.materials };
-  for (const [k, hex] of Object.entries(pal)) if (materials[k]) materials[k] = { ...materials[k], color: hex };
-  return { ...base, materials };
+  const st = { ...base, materials: { ...base.materials }, light: { ...base.light }, fog: { ...base.fog }, sky: [...base.sky], ...(base.sun ? { sun: { ...base.sun } } : {}), ...(base.bloom ? { bloom: { ...base.bloom } } : {}) };
+  for (const [k, hex] of Object.entries(scene?.palette || {})) if (st.materials[k]) st.materials[k] = st.materials[k].vcol ? { ...st.materials[k], plain: hex } : { ...st.materials[k], color: hex }; // vcol ground: the override already tints the vertex colours
+  for (const [k, v] of Object.entries(scene?.look || {})) if (LOOK[k] && LOOK[k].when(st)) LOOK[k].set(st, v);
+  return st;
 }
+// what a game engine gets from a style material: a plain colour (textured volcanic ground is white × texture in the
+// viewer, so its 'plain' colour is used) and whether it glows (flowing lava counts as glowing)
+export const bakeColor = (m) => (m && (m.plain || m.color)) || '#808080';
+export const isGlow = (m) => !!m && (m.kind === 'glow' || m.kind === 'lavaFlow');
 export const hexToRgb = (h) => { const n = parseInt(h.slice(1), 16); return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; };

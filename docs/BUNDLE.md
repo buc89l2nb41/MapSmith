@@ -13,6 +13,7 @@ MapSmith는 게임 저장소를 고치지 않습니다. 이 폴더를 게임 쪽
 | `collision.glb` | `collision:walk`(걷는 면), `collision:solid`(막는 면). 플레이어가 닿는 곳만, 단순화됨 | 보이지 않게, 복잡한 충돌을 단순 충돌로 사용 |
 | `palette.png` | 재질 색 칸(8×8 픽셀씩). 모든 메시 UV가 자기 칸을 가리킴 | 최근접 필터, 밉맵 없음 |
 | `markers.json` | 이름과 위치만 있는 자리 표시(분화구 중심, 림 높이, 용암 면, 곶 끝, 스폰 등) | 게임 로직이 위치를 읽어 씀. 동작은 게임이 정함 |
+| `look.js`, `textures.js`, `lavashader.js`, `look.json` | 화면 효과: 에디터가 쓰는 three.js 코드 그대로 + 이 맵의 값(빛·안개·하늘·질감·용암·빛 번짐·불티) | three.js 게임은 불러서 씀(아래). 다른 엔진은 `look.json`의 값만 참고 |
 | `baked_full.glb` | LOD0 + 인스턴스를 노드로 다 넣은 파일 | 눈으로 확인할 때만 |
 | `scene.json`, `bake.json` | 원본 장면, 굽기 보고서 | 기록 |
 
@@ -20,7 +21,21 @@ MapSmith는 게임 저장소를 고치지 않습니다. 이 폴더를 게임 쪽
 - 모든 파일은 glTF 그대로입니다: 미터, +Y 위, 오른손 좌표.
 - 꼭짓점 색(`COLOR_0`)은 선형 값입니다. 용암처럼 꼭짓점 색이 있는 메시는 팔레트 흰 칸을 가리킵니다.
 - 빛나는 재질(`bundle.json`의 `materials.<이름>.glow`)은 같은 색을 발광으로도 씁니다.
-- 빛·그림자·툰 셰이딩·외곽선은 게임 쪽 머티리얼이 정합니다. MapSmith는 색과 역할만 넘깁니다.
+- 빛·그림자·툰 셰이딩·외곽선은 three.js 게임이면 `look.js`가 그립니다. 다른 엔진에서는 게임 쪽 머티리얼이 정합니다.
+
+## three.js 게임에서 화면 효과 쓰기 (0.170에서 확인)
+```js
+const { createLook } = await import(/* @vite-ignore */ new URL(base + 'look.js', location.href).href);
+const style = await (await fetch(base + 'look.json')).json();
+const look = createLook(THREE, { EffectComposer, RenderPass, GTAOPass, UnrealBloomPass, OutputPass, Sky }, { renderer, scene, camera, style });
+look.dressAll(gltf.scene);        // map_lod*.glb. 인스턴스 메시는 userData를 옮긴 뒤 look.dressBaked(mesh)
+look.addLava(lavaSurfaceMarker);  // markers.json의 lava_surface가 있을 때
+look.render(lookAt);              // renderer.render 대신 매 프레임. lookAt = 카메라가 보는 곳
+look.resize();                    // renderer.setSize 다음
+```
+- `THREE`와 addons는 게임의 것을 넘깁니다. 이미 있는 빛은 `lights: { hemi, sun }`으로 넘길 수 있습니다. `lite: true`(휴대폰)는 AO를 뺍니다.
+- `look.json`의 `changed`는 사람이 이 맵에서 바꾼 값의 이름입니다.
+- 효과만 바꿨으면 다시 굽지 않고 `node tools/bake.mjs <장면> <맵 폴더> --look`. 맵 모양과 콜리전은 그대로입니다.
 
 ## 맞는지 확인하는 숫자 (`bundle.json`의 `expect`)
 - `staticMeshes`, `instanceGroups`, `instances`, `trisPerLodStatic`, `collisionTris`: 가져온 뒤 개수와 삼각형 수.

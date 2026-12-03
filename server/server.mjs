@@ -21,6 +21,7 @@ import { generatorCatalog, checkAsset } from '../src/scene/assets/registry.js';
 import { renderScene, renderShowcase, renderMaterialStats } from './scene-renderer.mjs';
 import { writeBake } from '../src/bake/write.mjs';
 import { newBrief, normalizeBrief, applyAnswer, nextStep, confirmGate, reopen, guideText } from '../src/scene/brief.js';
+import { Ask, fromElsewhere } from './ask.mjs';
 import { addRef, refPalette, refLayout, refCompare, sceneSketch, materialStats } from '../src/ref/refs.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -38,6 +39,8 @@ let sceneSel = null;
 let genReport = await loadUserGenerators(ROOT);
 let partReport = await loadUserParts(ROOT);
 sceneDoc = normalizeScene(sceneDoc); // user parts are known now: clamp their params
+let sceneFile = null; // a scene file opened by hand (e.g. a MakerHub plugin result); [저장] writes back to it
+const openFile = () => (sceneFile && sceneFile.name === sceneDoc.name ? sceneFile.file : null); // only while that scene is the one open
 const loadProfile = (name) => { try { return name ? JSON.parse(fs.readFileSync(path.join(ROOT, 'profiles', `${String(name).replace(/[^a-zA-Z0-9_-]/g, '')}.json`), 'utf8')) : null; } catch { return null; } };
 const checkScene = (sc, built) => { const prof = loadProfile(sc.profile); return prof ? runSceneChecks(sc, prof, built) : null; };
 const checkSummary = (c) => c && { ok: c.ok, passed: c.passed, total: c.total, items: c.items.map(({ id, label, value, unit, limit, pass, info, parts, detail }) => ({ id, label, value, unit, limit, pass, info, parts, detail })) };          // part the person picked in the scene editor (shared with agents)
@@ -67,6 +70,49 @@ function briefMark(fn) { const b = loadBrief(sceneDoc.name); if (!b) return; fn(
 const sceneHistory = [];      // previous scenes for undo (newest last)
 const pushHistory = () => { sceneHistory.push(structuredClone(sceneDoc)); if (sceneHistory.length > 100) sceneHistory.shift(); };
 const snapshots = new Map(); // id -> resolve
+
+// ---------- "여기 없는 것 만들기": text from the editor -> Claude on this PC works on the open scene (server/ask.mjs) ----------
+const MINE = /^my_map_\d+$/; // maps made from the editor; saved by themselves when Claude is done
+let askBefore = null; // the scene before the last request, for "부탁 전으로"
+// the conversation belongs to the map it was about; another open map starts empty
+const askState = () => (ask.job.running || ask.scene === sceneDoc.name
+  ? { ...ask.state(), canRevert: !!askBefore && !ask.job.running }
+  : { available: ask.state().available, running: false, doing: '', messages: [], error: null, canRevert: false });
+const ask = new Ask(ROOT, PORT, {
+  onChange: () => broadcast({ type: 'ask', state: askState() }),
+  onEnd: () => { if (MINE.test(sceneDoc.name) && sceneDoc.parts.length) saveScene(); },
+});
+function saveScene() {
+  fs.mkdirSync(SCENE_DIR, { recursive: true });
+  const file = openFile() || path.join(SCENE_DIR, `${sceneDoc.name}.scene.json`);
+  lastFileScene = JSON.stringify(sceneDoc);
+  fs.writeFileSync(file, JSON.stringify(sceneDoc, null, 2) + String.fromCharCode(10));
+  return path.relative(ROOT, file).split(path.sep).join('/');
+}
+const sceneFiles = () => fs.readdirSync(SCENE_DIR).filter((f) => f.endsWith('.scene.json'));
+function listScenes() {
+  return sceneFiles().map((f) => {
+    let title = null;
+    try { title = JSON.parse(fs.readFileSync(path.join(SCENE_DIR, f), 'utf8')).title; } catch { return null; }
+    const name = f.replace(/\.scene\.json$/, '');
+    return { name, title: String(title || name).slice(0, 40), file: `scenes/${f}` };
+  }).filter(Boolean);
+}
+function startAsk(b) {
+  const text = String(b.text || '').trim().slice(0, 4000);
+  if (!text) throw new Error('무엇을 만들지 적어 주세요.');
+  if (ask.job.running) throw new Error('지금 만드는 중입니다. 끝난 뒤에 말해 주세요.');
+  if (!ask.state().available) throw new Error('이 PC에서 Claude를 찾지 못했습니다.');
+  askBefore = structuredClone(sceneDoc);
+  if (b.newMap) {
+    const used = [...sceneFiles(), `${sceneDoc.name}.scene.json`].map((f) => Number(/^my_map_(\d+)\./.exec(f)?.[1]) || 0);
+    pushHistory();
+    sceneDoc = normalizeScene({ name: `my_map_${Math.max(0, ...used) + 1}`, title: text.replace(/\s+/g, ' ').slice(0, 40), profile: sceneDoc.profile, parts: [], views: DEFAULT_VIEWS, notes: [] });
+    sceneSel = null;
+    broadcast({ type: 'scene', scene: sceneDoc, source: 'ask' });
+  }
+  ask.start(text, sceneDoc.name, !!b.newMap);
+}
 
 function current() {
   const key = JSON.stringify(spec);
@@ -125,7 +171,7 @@ const server = http.createServer(async (req, res) => {
       setSpec(PRESETS[b.name], b.source || 'api');
       return json(res, 200, { spec, version });
     }
-    if (p === '/api/scene' && req.method === 'GET') return json(res, 200, { scene: sceneDoc, selected: sceneSel, history: sceneHistory.length });
+    if (p === '/api/scene' && req.method === 'GET') return json(res, 200, { scene: sceneDoc, selected: sceneSel, history: sceneHistory.length, file: path.relative(ROOT, openFile() || path.join(SCENE_DIR, `${sceneDoc.name}.scene.json`)).split(path.sep).join('/') });
     if (p === '/api/scene/parts') return json(res, 200, { parts: partCatalog() });
     if (p === '/api/assets' && req.method === 'GET') {
       const checks = Object.fromEntries(Object.entries(sceneDoc.assets).map(([id, a]) => [id, checkAsset(a.gen, a.params, sceneDoc.style)]));
@@ -207,6 +253,7 @@ const server = http.createServer(async (req, res) => {
       return g ? json(res, 200, g) : json(res, 404, { error: `브리프가 없습니다: ${url.searchParams.get('name') || sceneDoc.name}. brief_start로 시작합니다.` });
     }
     if (p === '/api/brief/start' && req.method === 'POST') {
+      if (ask.job.running) return json(res, 409, { error: '에디터에서 부탁한 것을 만드는 중입니다. 끝난 뒤에 시작합니다.' });
       const b = await body(req);
       const name = String(b.name || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48);
       if (!name) return json(res, 400, { error: 'name이 필요합니다 (영문·숫자·_·-).' });
@@ -296,17 +343,45 @@ const server = http.createServer(async (req, res) => {
         }
       } catch (e) { return json(res, 400, { error: String(e.message || e) }); }
     }
+    if (p === '/api/scenes') return json(res, 200, { scenes: listScenes(), open: sceneDoc.name });
+    if (p === '/api/ask' && req.method === 'GET') return json(res, 200, askState());
+    if (p.startsWith('/api/ask') && req.method === 'POST') {
+      if (fromElsewhere(req)) return json(res, 403, { error: '다른 사이트에서 온 요청은 받지 않습니다.' });
+      const b = await body(req);
+      try {
+        if (p === '/api/ask') startAsk(b);
+        else if (p === '/api/ask/stop') ask.stop();
+        else if (p === '/api/ask/revert') {
+          if (ask.job.running) throw new Error('만드는 중에는 되돌릴 수 없습니다. 먼저 멈춰 주세요.');
+          if (!askBefore) throw new Error('되돌릴 부탁이 없습니다.');
+          pushHistory();
+          sceneDoc = askBefore; askBefore = null;
+          broadcast({ type: 'scene', scene: sceneDoc, source: 'undo' });
+          ask.onChange();
+        } else return json(res, 404, { error: '없는 주소입니다.' });
+        return json(res, 200, askState());
+      } catch (e) { return json(res, 400, { error: String(e.message || e) }); }
+    }
     if (p === '/api/scene/sketch') {
       const r = sceneSketch(sceneDoc, Number(url.searchParams.get('sizeM')) || 100, Math.min(800, Number(url.searchParams.get('px')) || 400));
       res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'no-store' });
       return res.end(r.png);
     }
-    if (p === '/api/scene/save' && req.method === 'POST') {
-      fs.mkdirSync(SCENE_DIR, { recursive: true });
-      const file = path.join(SCENE_DIR, `${sceneDoc.name}.scene.json`);
+    if (p === '/api/scene/open' && req.method === 'POST') {
+      // open a scene file inside this folder (scenes/, outputs/makerhub/...) for hand editing; saving writes back to it
+      if (ask.job.running) return json(res, 409, { error: '부탁한 것을 만드는 중이라 다른 맵을 열 수 없습니다. 끝나거나 멈춘 뒤에 열어 주세요.' });
+      const b = await body(req);
+      const f = path.resolve(ROOT, String(b.file || ''));
+      if (!f.startsWith(ROOT + path.sep) || !f.endsWith('.scene.json')) return json(res, 400, { error: 'MapSmith 폴더 안의 .scene.json 파일만 열 수 있습니다.' });
+      let raw; try { raw = JSON.parse(fs.readFileSync(f, 'utf8')); } catch (e) { return json(res, 400, { error: `장면 파일을 읽지 못했습니다: ${e.message}` }); }
+      const next = normalizeScene(raw), rel = path.relative(ROOT, f).split(path.sep).join('/');
+      if (JSON.stringify(next) !== JSON.stringify(sceneDoc)) { pushHistory(); sceneDoc = next; broadcast({ type: 'scene', scene: sceneDoc, source: 'open' }); }
+      sceneFile = path.dirname(f) === SCENE_DIR ? null : { file: f, name: next.name };
       lastFileScene = JSON.stringify(sceneDoc);
-      fs.writeFileSync(file, JSON.stringify(sceneDoc, null, 2) + String.fromCharCode(10));
-      return json(res, 200, { file: path.relative(ROOT, file).split(path.sep).join('/') });
+      return json(res, 200, { file: rel, scene: sceneDoc, url: `http://127.0.0.1:${PORT}/scene?file=${encodeURIComponent(rel)}` });
+    }
+    if (p === '/api/scene/save' && req.method === 'POST') {
+      return json(res, 200, { file: saveScene() });
     }
     if (p === '/scene' || p === '/scene.html') return serveFile(res, path.join(ROOT, 'src/editor/scene.html'));
     if (p === '/bakeview') return serveFile(res, path.join(ROOT, 'src/editor/bakeview.html'));
@@ -381,6 +456,7 @@ function diffScenes(a, b) {
     if (JSON.stringify(p.at) !== JSON.stringify(q.at)) out.push(`${id}.at: [${q.at}] → [${p.at}]`);
     if (p.yaw !== q.yaw) out.push(`${id}.yaw: ${q.yaw} → ${p.yaw}`);
     if (!!p.hidden !== !!q.hidden) out.push(`${id}: ${p.hidden ? '숨김' : '보임'}`);
+    if (JSON.stringify(p.edits || {}) !== JSON.stringify(q.edits || {})) out.push(`${id}: 손으로 고친 오브젝트 ${Object.keys(q.edits || {}).length}개 → ${Object.keys(p.edits || {}).length}개`);
   }
   for (const id of ia.keys()) if (!ib.has(id)) out.push(`삭제: ${id}`);
   if (b.notes.length > a.notes.length) for (const n of b.notes.slice(a.notes.length)) out.push(`결정 기록: ${n.text}`);
@@ -439,4 +515,4 @@ if (AGENT_FILES) {
   });
 }
 
-server.listen(PORT, '127.0.0.1', () => { console.log(`MapSmith 에디터: http://127.0.0.1:${PORT}/`); if (AGENT_FILES) agentOutputs('start'); });
+server.listen(PORT, '127.0.0.1', () => { console.log(`MapSmith 에디터: http://127.0.0.1:${PORT}/`); console.log(`장면 에디터(손으로 고치기): http://127.0.0.1:${PORT}/scene`); if (AGENT_FILES) agentOutputs('start'); });

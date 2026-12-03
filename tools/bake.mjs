@@ -1,11 +1,17 @@
 // node tools/bake.mjs [scenes/caldera.scene.json] [outDir]   -> exports/<scene>/bake/ by default
+// node tools/bake.mjs <scene> <baked map folder> --look        only the screen effects (light, fog, lava...); the map's shapes stay
 import fs from 'node:fs';
 import path from 'node:path';
-import { writeBake } from '../src/bake/write.mjs';
+import { writeBake, writeLook } from '../src/bake/write.mjs';
 import { loadUserGenerators } from '../src/scene/assets/user.mjs';
 import { loadUserParts } from '../src/scene/partsUser.mjs';
 
 const [file = 'scenes/caldera.scene.json', outArg] = process.argv.slice(2);
+if (process.argv.includes('--look')) {
+  const files = writeLook(JSON.parse(fs.readFileSync(file, 'utf8')), outArg);
+  console.log(`화면 효과만 넣었습니다 → ${outArg} (${files.join(', ')})`);
+  process.exit();
+}
 await loadUserGenerators('.');
 await loadUserParts('.');
 const scene = JSON.parse(fs.readFileSync(file, 'utf8'));

@@ -3,6 +3,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
+import { lookTable } from '../src/scene/style.js';
 
 const BASE = process.env.MAPSMITH_URL || `http://127.0.0.1:${process.env.MAPSMITH_PORT || 5190}`;
 const server = new McpServer({ name: 'mapsmith', version: '0.1.0' });
@@ -85,16 +86,17 @@ server.registerTool('map_export', {
 const NL = String.fromCharCode(10);
 // ======================= scene tools (conversation workflow) =======================
 const opSchema = z.object({
-  op: z.enum(['set', 'move', 'add', 'remove', 'hide', 'rename', 'note', 'view', 'asset', 'removeAsset', 'palette']), gen: z.string().optional(), colors: z.record(z.string().nullable()).optional(),
+  op: z.enum(['set', 'move', 'add', 'remove', 'hide', 'rename', 'note', 'view', 'asset', 'removeAsset', 'palette', 'style', 'look', 'object']), style: z.string().optional(), values: z.record(z.any()).optional(), gen: z.string().optional(), colors: z.record(z.string().nullable()).optional(),
   id: z.string().optional(), part: z.string().optional(), params: z.record(z.any()).optional(),
   at: z.array(z.number()).optional(), yaw: z.number().optional(), after: z.string().optional(),
-  hidden: z.boolean().optional(), to: z.string().optional(), text: z.string().optional(), parts: z.array(z.string()).optional(),
+  hidden: z.boolean().optional(), to: z.string().optional(), k: z.number().optional(), s: z.number().optional(), del: z.boolean().optional(), reset: z.union([z.boolean(), z.literal('all')]).optional(), text: z.string().optional(), parts: z.array(z.string()).optional(),
   name: z.string().optional(), pos: z.array(z.number()).optional(), look: z.array(z.number()).optional(), fov: z.number().optional(),
 }).passthrough();
 const sceneSummary = (sc, built) => [
   `장면 ${sc.name} · 스타일 ${sc.style} · 시드 ${sc.seed} · 해시 ${built.hash} · 삼각형 ${built.stats.tris.toLocaleString()}`,
   ...(sc.palette ? [`재질 색(바꾼 것): ${JSON.stringify(sc.palette)}`] : []),
-  '부품:', ...sc.parts.map((p) => `- ${p.id} (${p.part})${p.hidden ? ' [숨김]' : ''} at [${p.at}] yaw ${p.yaw} · ${JSON.stringify(p.params)}`),
+  `화면 효과 (look, 지금 값 · 범위, *는 바꾼 것): ${Object.entries(lookTable(sc)).map(([k, t]) => `${k}${t.changed ? '*' : ''}=${t.value}${t.type === 'color' ? '' : `(${t.min}~${t.max})`}`).join(' · ')}`,
+  '부품:', ...sc.parts.map((p) => `- ${p.id} (${p.part})${p.hidden ? ' [숨김]' : ''} at [${p.at}] yaw ${p.yaw} · ${JSON.stringify(p.params)}${p.edits ? ` · 손으로 고친 오브젝트 ${Object.keys(p.edits).length}개 ${JSON.stringify(p.edits)}` : ''}`),
   `각도: ${Object.keys(sc.views).join(', ')}`,
   '결정 기록:', ...(sc.notes.length ? sc.notes.map((n) => `- ${n.text}${n.parts ? ` (${n.parts.join(', ')})` : ''}`) : ['- 없음']),
 ].join(NL);
@@ -184,8 +186,8 @@ server.registerTool('scene_parts', {
 server.registerTool('scene_patch', {
   description: [
     '장면을 고칩니다. ops는 순서대로 적용되고, 에디터 화면이 바로 바뀌며, 한 번의 호출이 되돌리기 한 단계입니다.',
-    '연산: set {id, params} 값 바꾸기 · move {id, at, yaw} · add {part, id?, params?, at?, yaw?, after?} · remove {id} · hide {id, hidden} · rename {id, to} · note {text, parts?} 결정 기록 · view {name, pos, look, fov?} 각도 · asset {id, gen?, params} 맵 에셋 추가·모양 바꾸기 · removeAsset {id}.',
-    '사람이 말한 이유가 있으면 note로 남깁니다. 단위는 m, yaw는 도. render에 각도 이름을 주면 고친 뒤 그림도 돌려줍니다.',
+    '연산: set {id, params} 값 바꾸기 · move {id, at, yaw} · add {part, id?, params?, at?, yaw?, after?} · remove {id} · hide {id, hidden} · rename {id, to} · note {text, parts?} 결정 기록 · view {name, pos, look, fov?} 각도 (지우기: {name, del: true}) · asset {id, gen?, params} 맵 에셋 추가·모양 바꾸기 · removeAsset {id} · palette {colors} · style {style} 스타일 통째로 · look {values: {키: 값|null}, reset?: "all"} 화면 효과(빛·빛 번짐·안개·하늘·용암·불티, 키와 범위는 scene_get의 "화면 효과" 줄, 보이는 것만 바뀜) · object {id, k, pos?: [x, z], yaw?, s?, del?, reset?} 흩뿌린 나무·바위 하나만 옮기기·돌리기·크기·지우기(k = 오브젝트 번호, reset: true 그 하나, reset: "all" 전부 원래대로).',
+    '사람이 에디터에서 손으로 옮기거나 지운 것은 부품의 edits에 있으니 scene_get으로 보고 덮어쓰지 않습니다. 사람이 말한 이유가 있으면 note로 남깁니다. 단위는 m, yaw는 도. render에 각도 이름을 주면 고친 뒤 그림도 돌려줍니다.',
   ].join(' '),
   inputSchema: { ops: z.array(opSchema).min(1).max(50), render: z.array(z.string()).optional().describe('고친 뒤 돌려받을 각도 (예: ["hero"])'), select: z.string().optional().describe('에디터에서 고를 부품 id') },
 }, wrap(async ({ ops, render, select }) => {

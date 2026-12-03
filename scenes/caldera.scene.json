@@ -2,7 +2,7 @@
   "format": 1,
   "name": "caldera",
   "units": "m",
-  "style": "toon-warm",
+  "style": "volcanic",
   "seed": 1234,
   "parts": [
     {
@@ -64,7 +64,7 @@
         "deg": 335,
         "startR": 22.2,
         "length": 6.5,
-        "width": 3.0,
+        "width": 3,
         "topZ": 3.8
       }
     },
@@ -75,7 +75,7 @@
         "deg": 160,
         "startR": 22.2,
         "length": 6.5,
-        "width": 3.0,
+        "width": 3,
         "topZ": 3.8
       }
     },
@@ -101,7 +101,9 @@
         "scaleMax": 1.45,
         "variants": 4,
         "avoidPlay": false,
-        "sink": 0.05
+        "sink": 0.05,
+        "clump": 0.6,
+        "clumpR": 2.5
       }
     },
     {
@@ -115,7 +117,9 @@
         "scaleMin": 0.9,
         "scaleMax": 2.2,
         "variants": 4,
-        "avoidPlay": true
+        "avoidPlay": true,
+        "clump": 0.7,
+        "clumpR": 7
       }
     },
     {
@@ -331,6 +335,16 @@
         "burnt_trees",
         "rim_rocks"
       ]
+    },
+    {
+      "text": "무리 짓기: 바위 0.6(무리 2.5 m), 탄 나무 0.7(무리 7 m). 고르게 뿌린 것보다 자연스러워 보여서 (2026-12-02, 사용자 확인).",
+      "parts": [
+        "rim_rocks",
+        "burnt_trees"
+      ]
+    },
+    {
+      "text": "스타일: 카툰(toon-warm) → 화산 고품질(volcanic). 땅 질감·흐르는 용암·빛 번짐을 보고 사용자가 기본으로 정함 (2026-12-02). 게임 파일에는 색만 들어가므로 엔진 쪽 재질은 따로."
     }
   ],
   "profile": "bonkfire",

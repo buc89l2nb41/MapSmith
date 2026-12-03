@@ -193,7 +193,7 @@ server.registerTool("scene_parts", {
 }));
 
 const opItem = z.record(z.any());
-const scenePatchShape = { ...sceneSource, ops: z.array(opItem).min(1).max(50).describe("set/move/add/remove/hide/rename/note/view 연산 목록 (MapSmith docs/DESIGN.md 장면 절)"), views: viewList };
+const scenePatchShape = { ...sceneSource, ops: z.array(opItem).min(1).max(50).describe("set/move/add/remove/hide/rename/note/view/asset/palette/style/object 연산 목록 (MapSmith docs/DESIGN.md 장면 절). style {style: toon-warm|toon-soft|real|volcanic}은 장면 전체의 보이는 방식(volcanic = 질감·흐르는 용암·빛 번짐). look {values: {exposure, sun, sunEl, sunAz, ambient, ao, bloom, bloomRadius, bloomThreshold, fogColor, fogStart, fogDepth, skyLow, skyMid, skyHigh, lavaHeat, lavaSpeed, lavaCrack, lavaMelt, lavaLight, embers, emberSize, emberHeight: 값 | null}, reset?: 'all'}은 화면 효과(보이는 것만, 맵 모양·굽기는 그대로). object {id, k, pos?: [x, z], yaw?, s?, del?, reset?}은 흩뿌린 나무·바위 하나만 고칩니다"), views: viewList };
 server.registerTool("scene_patch", {
   title: "장면 고치기",
   description: "장면 파일에 연산(값 바꾸기, 부품 추가·삭제, 옮기기, 숨기기, 결정 기록)을 적용해 새 장면 JSON과 바뀐 내용(changes.json)을 쓰고, 각도를 주면 그림(JPEG)도 만듭니다. 원본 파일은 바꾸지 않습니다. 그림에는 Chrome이나 Edge가 필요합니다. 돈이 들지 않습니다.",
@@ -269,6 +269,43 @@ server.registerTool("scene_bake", {
   const C = r.report.collisionMatch;
   briefRecord(args.brief, (b) => { b.baked = { at: new Date().toISOString(), hash: r.report.hash, pass: C.pass, holes: C.holes, maxDevM: C.maxDevM, dir: job.dir }; });
   await job.progress(2, 2, `끝났습니다. 그리기 호출 ${r.report.before.drawCalls} → ${r.report.after.drawCalls}, 콜리전 ${C.pass ? "통과" : "실패"}`);
+  return { files: job.files };
+}));
+
+// ---- hand editing: open the scene in the MapSmith scene editor (the person drags, turns, deletes; saves back) ----
+const sceneEditShape = { file: z.string().max(400).describe("장면 파일 경로 (scenes/... 또는 앞 도구가 쓴 outputs/makerhub/... 파일)"), brief: sceneSource.brief };
+server.registerTool("scene_edit", {
+  title: "손으로 고치기 (장면 에디터 열기)",
+  description: "장면을 MapSmith 장면 에디터에 열고 주소를 edit.txt에 씁니다. 사람이 그 주소를 누르면 MakerHub 화면(휴대폰도)에서 3D로 돌려 보며 부품, 그리고 나무·바위 하나하나를 끌어 옮기고 돌리고 크기를 바꾸고 지울 수 있습니다. 원본(scenes/)은 결과 폴더에 복사해서 엽니다. 사람이 [저장]을 누르면 edit.txt의 '고칠 파일'에 써지므로, 다음 도구 호출에는 그 파일을 file로 넘깁니다. 에디터 서버가 꺼져 있으면 켜는 명령을 알려 줍니다. 돈이 들지 않습니다.",
+  inputSchema: sceneEditShape,
+}, (args, extra) => runJob({ tool: "scene_edit", args, extra: extra as unknown as Extra, paid: false, schema: z.object(sceneEditShape) }, async (job) => {
+  const scene = loadScene(args);
+  let f = path.resolve(ROOT, args.file);
+  if (!inside(f, OUTPUT_DIR)) { // never edit the original: work on a copy in this job's folder
+    const copy = path.join(job.dir, `${scene.name}.scene.json`);
+    fs.writeFileSync(copy, JSON.stringify(scene, null, 2) + NL); job.files.push(path.basename(copy)); f = copy;
+  }
+  if (!inside(f, ROOT)) throw new PluginError("bad_input", "장면 에디터는 MapSmith 폴더 안의 파일만 엽니다. 플러그인 결과 폴더(HUB_OUTPUT_DIR)가 MapSmith 폴더 밖에 있습니다.");
+  const rel = path.relative(ROOT, f).split(path.sep).join("/");
+  const base = (process.env.MAPSMITH_EDITOR_URL || "http://127.0.0.1:5190").replace(/\/$/, "");
+  await job.progress(0, 1, "장면 에디터에 여는 중입니다");
+  let r: any = null;
+  try { r = await (await fetch(`${base}/api/scene/open`, { method: "POST", body: JSON.stringify({ file: rel }), signal: AbortSignal.timeout(4000) })).json(); } catch { r = null; }
+  const lines: string[] = [`고칠 파일: ${rel}`];
+  if (!r || r.error) {
+    lines.push(r?.error ? `에디터가 파일을 열지 못했습니다: ${r.error}` : `장면 에디터 서버(${base})가 꺼져 있습니다.`,
+      "켜는 법: MakerHub 터미널에서 아래 명령을 실행합니다 (에이전트는 terminal_run으로, 사람 승인 뒤). 휴대폰에서도 열려면 이렇게 MakerHub 터미널에서 켜야 합니다.",
+      `  cd "${ROOT}"; npm start`,
+      "켜진 뒤 scene_edit를 다시 부릅니다.");
+  } else {
+    lines.push(`에디터 주소: ${r.url}`,
+      "이 주소를 사람에게 그대로 보여 줍니다. MakerHub에서 누르면 화면 가운데에 열립니다(휴대폰은 PC 터미널에서 서버를 켠 경우).",
+      "에디터에서 할 수 있는 것: 끌어서 돌려 보기 · 부품을 누르고 화살표로 옮기기 · [돌리기]로 돌리기 · 나무·바위 하나를 눌러 옮기기·돌림·크기·지우기 · [되돌리기].",
+      "사람이 [저장]을 누르면 위 '고칠 파일'에 써집니다. 그 뒤 scene_patch·scene_render·scene_bake에 이 파일을 file로 넘기면 손으로 고친 것이 들어 있습니다(부품의 edits).");
+  }
+  briefRecord(args.brief, (b) => { b.scene = rel; });
+  fs.writeFileSync(path.join(job.dir, "edit.txt"), lines.join(NL) + NL); job.files.push("edit.txt");
+  await job.progress(1, 1, r && !r.error ? "에디터에 열었습니다" : "에디터 서버가 꺼져 있습니다");
   return { files: job.files };
 }));
 

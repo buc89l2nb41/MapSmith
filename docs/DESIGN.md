@@ -136,7 +136,7 @@ scenes/<이름>.scene.json ──> src/scene/scene.js buildScene (순수 JS, Nod
           /scene 에디터 (src/editor/scene.js)   tools/scene-render.mjs (헤드리스 각도별 PNG)
 ```
 
-- 장면 파일: `{ format, name, units: 'm', style, seed, parts: [{ id, part, params, at, yaw, hidden? }], views, notes }`. 부품 순서가 중요합니다. 뒤 부품은 앞 부품이 등록한 땅 높이(`ctx.heightAt`)와 정보(`ctx.info.crater`)를 씁니다.
+- 장면 파일: `{ format, name, units: 'm', style, seed, parts: [{ id, part, params, at, yaw, hidden?, edits? }], views, notes }`. `edits`는 손으로 고친 오브젝트(M11 손으로 고치기). 부품 순서가 중요합니다. 뒤 부품은 앞 부품이 등록한 땅 높이(`ctx.heightAt`)와 정보(`ctx.info.crater`)를 씁니다.
 - 부품 값은 부품 정의의 범위로 잘라 냅니다(`normalizeScene`). 없는 부품·겹친 id·범위 밖 값은 `validateScene`이 알려 줍니다.
 - 역할(role): `walk` 걷는 면, `solid` 막는 면, `dress` 꾸미기(충돌 없음), `ref` 미리보기 전용(내보내지 않음). M3 검사와 M5 콜리전이 이 구분을 씁니다.
 - 걷는 면에는 노이즈를 넣지 않습니다. 디자이너가 정한 숫자를 검사가 그대로 재기 위해서입니다. 노이즈는 꾸미기·절벽·비탈에만 씁니다.
@@ -170,7 +170,7 @@ scenes/<이름>.scene.json ──> src/scene/scene.js buildScene (순수 JS, Nod
           └─ makerhub/server.ts (포트 없음): scene_parts · scene_patch · scene_render — 파일을 읽고 새 파일을 씀, 그림은 page.route로
 ```
 
-- 고치기 연산은 `src/scene/patch.js` 한 곳(순수 JS): `set`, `move`, `add`, `remove`, `hide`, `rename`, `note`, `view`. 잘못된 연산은 건너뛰고 이유를 돌려줍니다. 범위 밖 값은 잘라 내고 알려 줍니다.
+- 고치기 연산은 `src/scene/patch.js` 한 곳(순수 JS): `set`, `move`, `add`, `remove`, `hide`, `rename`, `note`, `view`, `asset`, `removeAsset`, `palette`, `object`(M11). 잘못된 연산은 건너뛰고 이유를 돌려줍니다. 범위 밖 값은 잘라 내고 알려 줍니다.
 - 되돌리기: 서버가 장면을 바꿀 때마다 직전 장면을 쌓습니다(최대 100). `scene_patch` 한 번, 에디터 슬라이더 한 번(0.2초 묶음)이 한 단계입니다.
 - 결정 기록(`note`)은 장면 파일 안에 남습니다. 부품 이름을 바꾸면 기록의 부품 id도 따라 바뀝니다.
 - `scene_render`는 JPEG(1280×720)를 대화창에 돌려줍니다. 고른 부품은 노란 외곽선입니다.
@@ -271,3 +271,67 @@ scene.parts  = [ { part: 'scatter', params: { asset: 'burnt_tree', count, rMin, 
 - 검사(`checkPart`): 기본값, 기본값 시드 2·3, 숫자 값마다 최소·최대, 참/거짓 바꾸기로 실행 → 오류 없음, 같은 값·시드 같은 모양, 조각 1개 이상, 좌표가 유한한 숫자(9의 배수), 꼭짓점 색(같은 길이, 0~1), 역할, 스타일 재질만, 삼각형 ≤ 60,000, 크기 0.05~400 m, 걷는 면을 위에서 재서 아래를 보는 면 0.
 - 등록: 통과하면 `PARTS`에 들어가 `scene_parts`·`scene_patch`·에디터·검사·굽기에서 기본 부품과 똑같이 씁니다. 기본 부품 이름은 덮어쓸 수 없고, 고친 판이 검사에 떨어지면 전에 등록된 판이 남습니다.
 - 읽는 곳: 서버 시작·`part_reload`(MCP), 브라우저 에디터(`/api/parts/user` → `/parts/gen/*.js`, 같은 검사), MakerHub 플러그인 시작·`part_reload`, 굽기 CLI.
+
+## 손으로 고치기 (M11)
+
+```
+사람 (PC 마우스 · 휴대폰 손가락)
+  │  /scene 에디터: 누르면 고름 → 화살표(옮기기)·고리(돌리기) = three.js TransformControls
+  │     놓는 순간 연산 하나 → 에디터에서 바로 다시 짓기 + POST /api/scene/patch (되돌리기 한 단계, 다른 화면·에이전트 파일)
+  ▼
+scene.parts[i].at / yaw            (부품 전체: move 연산)
+scene.parts[i].edits[k]            (흩뿌린 오브젝트 하나: object 연산) ──> buildScene ──> 화면 · 검사 · 굽기 모두 같은 결과
+```
+
+- 오브젝트 번호 `k`: 흩뿌리기(`scatter`)·땅 덮개(`groundCover`)가 자리 후보를 만든 순서입니다. 손 고침을 적용하기 전에 세므로, 하나를 지우거나 옮겨도 다른 오브젝트의 번호와 자리는 그대로입니다. 개수를 늘려도 앞 번호는 같은 자리입니다. 범위·시드 같은 흩뿌리기 값을 바꾸면 번호가 다른 오브젝트를 가리킬 수 있습니다(에디터 부품 칸에 "손으로 고친 것 N개"와 [모두 원래대로]가 보입니다).
+- `edits[k]`: `{ pos: [x, z] 월드 m, yaw: 도, s: 배 }` 중 고친 것만, 또는 `{ del: true }`. 옮긴 오브젝트는 새 자리의 땅 높이(`ctx.heightAt`)에 다시 세웁니다. 값은 `normalizeEdits`가 정리합니다(돌림 0~360, 크기 0.05~20).
+- 연산 `{ op: 'object', id, k, pos?, yaw?, s?, del?, reset? }`. `reset: true`는 그 하나, `reset: 'all'`은 그 부품의 손 고침 전부를 지웁니다. 흩뿌리기·땅 덮개가 아닌 부품, 개수보다 큰 번호는 거절합니다. 손 고침이 없으면 장면 해시가 전과 같습니다.
+- 화면에서 하나 고르기: 흩뿌리기 조각은 재질별로 합친 메시라서, 조각마다 `inst = [k, 삼각형 수, …]` 번호표를 붙여 둡니다. 광선이 맞은 삼각형 번호로 오브젝트를 찾습니다. 고르면 그 삼각형을 합친 메시에서 잠시 빼서(`view.lift`) 따로 움직이고, 놓으면 장면을 다시 짓습니다.
+- 부품 전체를 옮길 때는 부품 메시를 받침(pivot, 부품 경계 상자 바닥 가운데)에 붙여 움직입니다. 놓을 때 받침의 이동 t·돌림 r에서 새 `at = c + t + R(r)(at - c)`, `yaw + r`를 계산합니다.
+- 휴대폰과 좁은 화면(폭 1100 px 이하, MakerHub 가운데 화면 포함): 패널은 아래 시트 두 개(부품·값 / 검사·기록), 손잡이를 1.5배로, 한 손가락은 화면 돌리기, 두 손가락은 확대·이동. 손잡이 위가 아니면 누름 = 고르기.
+- 파일: `?file=<MapSmith 폴더 안 .scene.json>`으로 열면(`POST /api/scene/open`) [저장]이 그 파일에 씁니다. MakerHub 플러그인 `scene_edit`은 원본(scenes/)을 결과 폴더에 복사해서 이 주소를 줍니다. 사람이 저장한 뒤 에이전트는 같은 파일로 다음 도구를 부릅니다.
+- MakerHub 휴대폰 화면은 PC 터미널에 나온 포트만 열어 주므로, 에디터 서버는 MakerHub 터미널에서 켭니다(`npm start`, 에이전트는 `terminal_run`).
+
+## 맵 품질: 땅 색 · 안개 · 무리 짓기 (2026-12-02)
+
+- 땅 색 패스 `src/scene/groundshade.js` (순수 JS): 모든 부품을 지은 뒤 걷는 면(꼭짓점 색이 있는 것)의 색만 바꿉니다. 꼭짓점 자리는 그대로라 검사·콜리전은 같습니다.
+  - 물체 밑동 그늘: 땅 높이(`heightAt`)에서 0.6 m 안에 있는 다른 부품의 꼭짓점을 0.5 m 칸에 표시하고, 1.6 m 안의 칸 수만큼 땅을 어둡게(최대 42%) 합니다. 땅을 등록한 부품(화구 링 등) 자신과 풀·불씨·재 구름은 세지 않습니다.
+  - 밟힌 자리: 부품이 `ctx.info.wear`에 `{ pos, r, k? }`를 넣으면(다리 양끝, 곶 입구) 그 둘레를 `path` 색 쪽으로 밝힙니다. 가장자리는 노이즈로 흐트러뜨립니다.
+- 화구 링 색: 림은 큰 얼룩(어두운 현무암 / 밝은 재), 잔 무늬, 용암 쪽 그을린 띠, 바깥 가장자리 어둡게. 안쪽 비탈은 0.8 m마다 줄을 나눠 굳은 껍질 줄무늬가 보이게 했습니다(모양은 같은 평면).
+- 안개(카툰 스타일): 카메라가 보는 곳(`setView`의 look, 에디터는 회전 중심) 바로 뒤에서 시작합니다. 어느 거리에서 봐도 보는 곳은 또렷하고 그 너머만 흐려집니다. 'real' 스타일은 그대로.
+- 화면 기준 AO(GTAO)는 카툰 스타일에 넣어 봤다가 뺐습니다: 외곽선 껍데기 때문에 바위·다리가 통째로 까매지고 모서리에 줄이 생겼습니다. 카툰은 위의 밑동 그늘로 대신합니다.
+- 흩뿌리기 `clump`(무리 짓기, 0~0.95, 기본 0)·`clumpR`(무리 크기 m): 0보다 크면 그 비율만큼의 오브젝트가 앞서 놓인 큰 것(우두머리) 둘레에 작게 붙습니다. 0이면 난수 순서가 전과 같아 해시도 같습니다.
+
+## 화산 고품질 스타일 `volcanic` (2026-12-02)
+
+"그래픽 모드를 입힌 것 같은" 화면. 보기 전용입니다(굽기 묶음에는 지금처럼 색만 들어가고, 셰이더·질감은 엔진이 따로 만듭니다).
+- 땅 질감(`textures.js`, 시드 노이즈로 만듦, 파일 내려받지 않음): `basalt`(비튼 균열의 현무암), `ash`(재 + 자갈), `scoria`(구멍 난 분석). 재질에 `vcol: true`면 질감 × 부품 꼭짓점 색 × `vbright` — 땅 색 패스의 얼룩·그을림·밟힌 자리·밑동 그늘이 질감 위에 그대로 보입니다. 꼭짓점 색이 없는 조각은 `plain` 색.
+- 용암(`lavashader.js`): 월드 XZ 기준 셰이더. 천천히 흐르는(도메인 비틀기) 굳은 껍질 판 사이로 균열이 빛나고, 녹은 웅덩이가 맥박처럼 밝아집니다. 1보다 밝은 색을 내서 빛 번짐(UnrealBloomPass)이 잡습니다.
+- 화면 처리: 칠한 하늘 돔 + 그 하늘로 만든 환경광, ACES 톤 매핑, GTAO, 빛 번짐, 보는 곳 기준 안개, 용암 점광 2.2배, 용암에서 올라가는 불티 260개.
+- 휴대폰·터치 기기(`createSceneView({ lite })`)는 GTAO를 뺍니다.
+- 스타일 바꾸기: 연산 `{ op: 'style', style }`, 에디터 왼쪽 위 스타일 칸. 되돌리기 됩니다.
+- 잰 값 (2026-12-02, RTX 2060 SUPER, 에디터 1024×716): 한 장 그리기 카툰 2.1 ms, volcanic 7.5 ms. 실제 휴대폰은 재지 않았습니다.
+- 굽기와 스타일: 엔진에 넘기는 재질 색은 `bakeColor(m)` = `plain`(질감 바탕이 흰색인 화산 땅) 또는 `color`, 빛나는 재질은 `isGlow(m)`(glow + 흐르는 용암). 재질 색 바꾸기(palette)의 기준색도 같은 `bakeColor`입니다.
+- 칼데라 기본 스타일은 2026-12-02부터 `volcanic`(사용자 결정).
+
+## 화면 효과 `look` (2026-12-02)
+
+- 장면 파일 `look: { 키: 값 }`. 스타일 값 위에 덮어씁니다. 보이는 것만 바뀌고 맵 모양·검사·굽기·해시는 그대로입니다.
+- 키와 범위는 `src/scene/style.js`의 `LOOK` 한 곳: 빛(exposure, sun, sunEl, sunAz, ambient, ao), 빛 번짐(bloom, bloomRadius, bloomThreshold), 안개·하늘(fogColor, fogStart, fogDepth, skyLow, skyMid, skyHigh), 용암(lavaHeat, lavaSpeed, lavaCrack, lavaMelt, lavaLight), 불티(embers, emberSize, emberHeight). 각 값은 그 스타일에 해당할 때만 보이고 받습니다(예: 카툰에는 빛 번짐·흐르는 용암 없음).
+- `styleOf(scene)`가 palette와 look을 적용한 스타일 사본을 돌려주고, 화면(view.js)·용암 셰이더는 그 값을 씁니다. `lookTable(scene)` = 지금 값·스타일 값·바꿨는지(에디터와 에이전트 요약).
+- 연산 `{ op: 'look', values: { 키: 값 | null }, reset?: 'all' }`. 범위 밖은 자르고 단계에 맞춥니다. 없는 키·이 스타일에 없는 키는 거절.
+- 에디터: 왼쪽 위 "화면 효과" 접이 칸. 끄는 동안은 화면만 미리 보고, 놓으면 연산 하나(되돌리기 한 단계). 바꾼 값은 주황 글씨와 ↺(그 값만 원래대로). 휴대폰은 AO를 그리지 않으므로 AO 줄을 숨깁니다.
+
+## 여기 없는 것 만들기 (2026-12-04)
+
+- 장면 에디터(`/scene`) 왼쪽 위 칸에 글을 적으면 이 PC에 로그인된 Claude Code가 열려 있는 장면을 고칩니다(`server/ask.mjs`). 부탁마다 `claude -p`를 한 번 실행하고, 같은 맵에서 이어 말하면 `--resume`.
+- "새 맵으로 만들기": 빈 장면 `my_map_<번호>`를 열고 시작합니다. 끝나면 `scenes/`에 저절로 저장됩니다(저장소에는 올리지 않음). 있는 맵은 사람이 [저장]할 때만 저장됩니다.
+- 권한: 파일은 `parts/gen/ask_*.js`와 `assets/gen/ask_*.js`만 씁니다. 명령 실행·인터넷·저장·굽기·되돌리기 도구는 없습니다. 환경 변수에서 CLAUDE*·ANTHROPIC*를 빼서 API 요금이 나가지 않습니다. 생성기는 기존 검사를 통과해야 등록됩니다.
+- 주소: `POST /api/ask {text, newMap?}`, `/api/ask/stop`, `/api/ask/revert`(부탁 전으로), `GET /api/ask`. 다른 사이트에서 온 요청은 거절합니다. 만드는 동안에는 다른 맵을 열 수 없습니다.
+- `GET /api/scenes`: 맵 고르기 목록. 장면의 `title`은 화면에 보이는 이름입니다.
+- `ask_*` 파일은 맵이 쓰고 있을 수 있어 저절로 지우지 않습니다.
+
+## 화면 효과를 게임으로 (2026-12-04)
+
+- 화면 효과를 그리는 코드는 `src/scene/look.js` 하나입니다. 에디터(`view.js`)가 쓰고, 굽기가 값(`look.json`)과 함께 맵 폴더에 복사합니다. three.js는 인자로 받습니다. 이 파일은 `textures.js`, `lavashader.js` 말고는 아무것도 가져오지 않습니다.
+- 쓰는 법은 docs/BUNDLE.md. 효과만 다시 넣기는 `writeLook`(`tools/bake.mjs --look`).

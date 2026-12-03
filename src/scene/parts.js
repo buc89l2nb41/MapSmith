@@ -31,17 +31,46 @@ function densify(prof, step) {
   return out;
 }
 
+// Objects placed by scatter-like parts. Candidate number k (counted before hand edits) names an object, so a
+// hand edit stays on the same object while earlier values stay the same. edits[k]: { pos: [x, z] world, yaw, s } | { del }.
+// Returns { pieces (merged by material, with inst = [k, triangles, ...]), instances, objects }.
+function placeObjects(p, ctx, cands, { outline }) {
+  const byMat = new Map(), instances = [], objects = [];
+  const yr = ((ctx.yaw || 0) * Math.PI) / 180, c = Math.cos(yr), sn = Math.sin(yr);
+  for (const o of cands) {
+    const ed = ctx.edits[o.k];
+    if (ed?.del) continue;
+    let { wx, wz, y } = o;
+    if (ed?.pos) { [wx, wz] = ed.pos; y = (ctx.heightAt(wx, wz) ?? ctx.at[1]) - p.sink; }
+    const yaw = ed?.yaw ?? o.yaw, sc = ed?.s ?? o.sc;
+    // world -> part space (the part's own turn is applied to the pieces afterwards)
+    const dx = wx - ctx.at[0], dz = wz - ctx.at[2], x = c * dx - sn * dz, z = sn * dx + c * dz;
+    const m = mat.trs([x, y - ctx.at[1], z], [0, (yaw * Math.PI) / 180, 0], [sc, sc, sc]);
+    for (const q of ctx.asset(p.asset, o.variant).parts) {
+      if (!byMat.has(q.mat)) byMat.set(q.mat, { pos: [], uv: [], hasUv: false, inst: [] });
+      const e = byMat.get(q.mat);
+      e.pos.push(applyMat(m, q.pos)); e.inst.push(o.k, q.pos.length / 9);
+      if (q.uv) { e.hasUv = true; e.uv.push(q.uv); } else e.uv.push(new Float32Array((q.pos.length / 3) * 2));
+    }
+    const rec = { asset: p.asset, variant: o.variant, pos: [+wx.toFixed(3), +y.toFixed(3), +wz.toFixed(3)], yaw: +yaw.toFixed(1), s: +sc.toFixed(3) };
+    instances.push(rec);
+    objects.push({ k: o.k, ...rec, edited: !!ed });
+  }
+  const pieces = [...byMat].map(([m, e]) => ({ mat: m, role: 'dress', outline: outline(m) && !e.hasUv, pos: e.pos.flat(), inst: e.inst, ...(e.hasUv ? { uv: e.uv.flatMap((u) => [...u]) } : {}) }));
+  return { pieces, instances, objects };
+}
+
 export const PARTS = {
   // ---------------------------------------------------------------------------------------------
   craterRing: {
-    label: '화구 링', desc: '림(평평한 고리) + 안쪽 경사 + 바깥 절벽과 화산 비탈. 맵의 바닥.',
+    label: '화구 링', desc: '림(평평한 고리) + 안쪽 화구 경사 + 바깥으로 내려가는 화산 비탈. 맵의 바닥.',
     params: {
       lavaR: N('용암 반지름', 4, 40, 0.1, 12.5, 'm'),
       slopeTopR: N('경사 끝 반지름', 5, 50, 0.1, 17.3, 'm'),
       rimOuterR: N('림 바깥 반지름', 6, 60, 0.1, 22.5, 'm'),
       rimZ: N('림 높이', 0, 20, 0.05, 3.8, 'm'),
       lavaZ: N('용암 높이', -5, 10, 0.05, -0.2, 'm'),
-      cliffDepth: N('절벽 깊이', 4, 80, 0.5, 22, 'm'),
+      cliffDepth: N('가파른 비탈 깊이', 4, 80, 0.5, 22, 'm'),
       flankR: N('비탈 끝 반지름', 60, 400, 5, 220, 'm'),
       rough: N('비탈 거칠기', 0, 2, 0.05, 1, ''),
       seg: N('둘레 분할', 48, 256, 8, 160, ''),
@@ -50,17 +79,50 @@ export const PARTS = {
       const lavaR = p.lavaR, topR = Math.max(p.slopeTopR, lavaR + 0.5), outR = Math.max(p.rimOuterR, topR + 0.5);
       const sd = (ctx.rng.next() * 1e6) | 0;
       const lip = [[lavaR - 0.2, p.lavaZ - 0.3], [lavaR, p.lavaZ]]; // under the lava surface: not standable
-      const inner = [[lavaR, p.lavaZ], [topR, p.rimZ]];
+      const inner = densify([[lavaR, p.lavaZ], [topR, p.rimZ]], 0.8); // rows so the slope's colour streaks show
       const rim = densify([[topR, p.rimZ], [outR, p.rimZ]], 0.8);
       const D = p.cliffDepth;
-      const flankProf = [[outR, p.rimZ], [outR + 0.3, p.rimZ - 0.5], [outR + 0.6, p.rimZ - D * 0.45], [outR + 1.1, p.rimZ - D * 0.9], [outR + 2.5, p.rimZ - D - 2], [outR + 9.5, p.rimZ - D - 8], [outR + 27, p.rimZ - D - 16], [outR + 57, p.rimZ - D - 28], [outR + 107, p.rimZ - D - 44], [p.flankR, p.rimZ - D - 68]];
+      const flankTan = Math.tan(52 * Math.PI / 180);
+      const apronTan = Math.tan(18 * Math.PI / 180);
+      const run = Math.min(Math.max(8, D / flankTan), Math.max(4, p.flankR - outR - 1));
+      const kneeR = outR + run;
+      const kneeY = p.rimZ - run * flankTan;
+      const flankProf = [[outR, p.rimZ], [outR + run * 0.35, p.rimZ - run * 0.35 * flankTan], [kneeR, kneeY]];
+      if (p.flankR > kneeR + 2) {
+        const span = p.flankR - kneeR;
+        flankProf.push([kneeR + span * 0.4, kneeY - span * 0.4 * apronTan]);
+        flankProf.push([p.flankR, kneeY - span * apronTan * 0.72]);
+      } else flankProf[flankProf.length - 1][0] = p.flankR;
       const flank = densify(flankProf, 1.4);
-      const cInner = (r) => mix(C(ctx.tint('crater', '#4a3333')), C(ctx.tint('crater', '#c0502a')), clamp01(1 - (r - lavaR) / (topR - lavaR)) ** 2);
-      const cRim = (r, y, x, z) => mix(C(ctx.tint('rimAsh', '#8a7a6e')), C(ctx.tint('rimAsh', '#6b5a52')), noise01(sd, x * 0.35, z * 0.35) * 0.7);
-      const cFlank = (r, y, x, z) => r < outR + 1.3 ? mix(C(ctx.tint('cliff', '#5a4440')), C(ctx.tint('cliff', '#3a2a2c')), (Math.sin(y * 2.2) * 0.5 + 0.5) * 0.6) : mix(C(ctx.tint('cliff', '#4b3a3a')), C(ctx.tint('cliff', '#2e2428')), clamp01((r - outR) / 90 + noise01(sd + 1, x * 0.05, z * 0.05) * 0.3));
+      const crust = C(ctx.tint('crater', '#2e1e1e'));
+      const cInner0 = (r) => mix(C(ctx.tint('crater', '#4a3333')), C(ctx.tint('crater', '#c0502a')), clamp01(1 - (r - lavaR) / (topR - lavaR)) ** 2);
+      // cooled crust streaks running down the inner slope
+      const cInner = (r, y, x, z) => { const c = cInner0(r); if (x === undefined) return c; const n = noise01(sd + 4, x * 0.32, z * 0.32); return n > 0.6 ? mix(c, crust, clamp01((n - 0.6) / 0.1) * 0.55) : c; };
+      // rim ground in three scales: big patches (dark basalt / pale ash drifts), fine grain, and a scorched band at the lava side
+      const ashA = C(ctx.tint('rimAsh', '#8a7a6e')), ashB = C(ctx.tint('rimAsh', '#6b5a52')), basalt = C(ctx.tint('rimAsh', '#54443f')), drift = C(ctx.tint('rimAsh', '#a39181'));
+      const scorch = C(ctx.tint('crater', '#4f2a24')), ember = C(ctx.tint('crater', '#a8442a'));
+      const cRim = (r, y, x, z) => {
+        let c = mix(ashA, ashB, noise01(sd, x * 0.35, z * 0.35) * 0.7);
+        const big = noise01(sd + 5, x * 0.07, z * 0.07);
+        if (big > 0.58) c = mix(c, basalt, clamp01((big - 0.58) / 0.12) * 0.75);
+        else if (big < 0.4) c = mix(c, drift, clamp01((0.4 - big) / 0.12) * 0.6);
+        const heat = clamp01(1 - (r - topR) / (2.4 + noise01(sd + 6, x * 0.3, z * 0.3) * 1.6));
+        c = mix(c, scorch, heat * heat * 0.8);
+        if (r - topR < 0.45) c = mix(c, ember, 0.45);
+        const edge = clamp01(1 - (outR - r) / 1.2);
+        return mix(c, basalt, edge * 0.5);
+      };
+      const cFlank = (r, y, x, z) => {
+        const lip = clamp01(1 - (r - outR) / 3);
+        const down = clamp01((r - outR) / 80 + (x === undefined ? 0 : noise01(sd + 1, x * 0.05, z * 0.05) * 0.3));
+        let c = mix(C(ctx.tint('cliff', '#6a534c')), C(ctx.tint('cliff', '#2e2428')), down);
+        c = mix(c, C(ctx.tint('cliff', '#4a342e')), lip * 0.55);
+        if (x !== undefined) c = mix(c, C(ctx.tint('cliff', '#3a2a2c')), (Math.sin(y * 0.85) * 0.5 + 0.5) * 0.22);
+        return c;
+      };
       const deformFlank = (x, y, z, r) => {
-        if (r < outR + 0.7) return [x, y, z];
-        const k = Math.min(1, (r - outR - 0.7) / 8) * p.rough;
+        if (r < kneeR) return [x, y, z];
+        const k = Math.min(1, (r - kneeR) / 10) * p.rough;
         const nr = (noise01(sd + 2, x * 0.12, z * 0.12) - 0.5) * 3 * k, ny = (noise01(sd + 3, x * 0.25, z * 0.25) - 0.5) * 3.5 * k;
         const f = 1 + nr / r;
         return [x * f, y + ny, z * f];
@@ -74,7 +136,7 @@ export const PARTS = {
       return {
         pieces: [
           { mat: 'crater', role: 'solid', ...lathe(lip, seg, { color: (r) => cInner(r) }), outline: false },
-          { mat: 'crater', role: 'walk', ...lathe(inner, seg, { color: (r) => cInner(r) }), outline: false },
+          { mat: 'crater', role: 'walk', ...lathe(inner, seg, { color: cInner }), outline: false },
           { mat: 'rimAsh', role: 'walk', ...lathe(rim, seg, { color: cRim }), outline: false },
           { mat: 'cliff', role: 'solid', ...lathe(flank, seg, { deform: deformFlank, color: cFlank }), outline: false },
         ],
@@ -132,6 +194,8 @@ export const PARTS = {
         for (let x = -half + 0.5; x <= half - 0.5 + 1e-6; x += 4) for (const side of [-1, 1]) rails.push(place(cylinder(0.08, 0.1, p.railH, 6), mat.t(x, z + p.railH / 2, side * (Wd / 2 - 0.1))));
         for (const side of [-1, 1]) rails.push(place(box(L - 1, 0.08, 0.08), mat.t(0, z + p.railH, side * (Wd / 2 - 0.1))));
       }
+      // where people step on and off the bridge: worn ground (world space, used by the ground colour pass)
+      for (const end of [-1, 1]) (ctx.info.wear ||= []).push({ pos: applyMat(ctx.world, [end * (half + 0.6), z, 0]), r: Wd * 0.95 });
       const pieces = [{ mat: 'plank', role: 'walk', ...merge(deck) }];
       if (beams.length) pieces.push({ mat: 'beam', role: 'solid', ...merge(beams) });
       if (stone.length) pieces.push({ mat: 'stone', role: 'solid', ...merge(stone) });
@@ -155,6 +219,7 @@ export const PARTS = {
       for (let k = 0; k < p.crumbs; k++) crumbs.push(place(blob(0.35 + r.next() * 0.3, undefined, undefined, r.next, 0.15), mat.mul(m, mat.t(p.startR + p.length + 0.2, p.topZ - 0.4 - r.next() * 0.8, (r.next() - 0.5) * p.width))));
       const pieces = [{ mat: 'ledge', role: 'walk', ...slab }, { mat: 'cliff', role: 'solid', ...under }];
       if (crumbs.length) pieces.push({ mat: 'stone', role: 'solid', ...merge(crumbs) });
+      (ctx.info.wear ||= []).push({ pos: applyMat(ctx.world, applyMat(m, [p.startR - 0.4, p.topZ, 0])), r: p.width * 0.8, k: 0.4 });
       const [ex, ez] = polar(p.startR + p.length, p.deg);
       return { pieces, markers: [{ name: 'ledge_tip', pos: [ex, p.topZ, ez] }] };
     },
@@ -211,7 +276,8 @@ export const PARTS = {
   },
   // ---------------------------------------------------------------------------------------------
   groundCover: {
-    label: '땅 덮개 (풀·꽃 폴리지)', desc: '장면 에셋(풀 포기·작은 꽃)을 직사각형 영역의 땅 위에 촘촘히 흩뿌림. 땅이 없는 곳과 고른 부품(길) 둘레는 비우고, 노이즈로 군데군데 뭉치게 함. 인스턴스로 구워집니다.',
+    label: '땅 덮개 (풀·꽃 폴리지)', desc: '장면 에셋(풀 포기·작은 꽃)을 직사각형 영역의 땅 위에 촘촘히 흩뿌림. 땅이 없는 곳과 고른 부품(길) 둘레는 비우고, 노이즈로 군데군데 뭉치게 함. 인스턴스로 구워집니다. 하나씩 옮기기·지우기는 손으로(edits).',
+    objects: true,
     params: {
       asset: A('에셋'), count: N('개수', 0, 8000, 10, 1500, '개'), width: N('너비 (X)', 1, 400, 1, 100, 'm'), depth: N('깊이 (Z)', 1, 400, 1, 80, 'm'),
       avoid: { type: 'part', label: '비울 부품 (길 등)', default: '' }, avoidDist: N('그 부품 둘레 비우기', 0, 20, 0.1, 1.2, 'm'),
@@ -221,49 +287,55 @@ export const PARTS = {
     build(p, ctx) {
       const r = ctx.rng;
       if (!p.asset || !ctx.asset(p.asset, 1)) return { pieces: [] };
-      const byMat = new Map(), instances = [];
+      const cands = [];
       let tries = 0;
-      while (instances.length < p.count && tries++ < p.count * 8) {
+      while (cands.length < p.count && tries++ < p.count * 8) {
         const x = (r.next() - 0.5) * p.width, z = (r.next() - 0.5) * p.depth, wx = x + ctx.at[0], wz = z + ctx.at[2];
         const y = ctx.heightAt(wx, wz);
         if (y == null) continue; // only on ground
         if (p.clump > 0 && noise01(ctx.seed, wx / p.clumpSize, wz / p.clumpSize) < p.clump * 0.65 + (r.next() - 0.5) * 0.12) continue;
         if (p.avoid && ctx.nearPart(p.avoid, wx, wz, p.avoidDist)) continue;
         const variant = 1 + Math.floor(r.next() * p.variants), yaw = r.next() * 360, sc = lerp(p.scaleMin, p.scaleMax, r.next());
-        const m = mat.trs([x, y - ctx.at[1] - p.sink, z], [0, (yaw * Math.PI) / 180, 0], [sc, sc, sc]);
-        for (const q of ctx.asset(p.asset, variant).parts) { if (!byMat.has(q.mat)) byMat.set(q.mat, { pos: [], uv: [], hasUv: false }); const e = byMat.get(q.mat); e.pos.push(applyMat(m, q.pos)); if (q.uv) { e.hasUv = true; e.uv.push(q.uv); } else e.uv.push(new Float32Array((q.pos.length / 3) * 2)); }
-        instances.push({ asset: p.asset, variant, pos: [+wx.toFixed(3), +(y - p.sink).toFixed(3), +wz.toFixed(3)], yaw: +yaw.toFixed(1), s: +sc.toFixed(3) });
+        cands.push({ k: cands.length, wx, wz, y: y - p.sink, variant, yaw, sc });
       }
-      const pieces = [...byMat].map(([m, e]) => ({ mat: m, role: 'dress', outline: false, pos: e.pos.flat(), ...(e.hasUv ? { uv: e.uv.flatMap((u) => [...u]) } : {}) }));
-      return { pieces, instances };
+      return placeObjects(p, ctx, cands, { outline: () => false });
     },
   },
   scatter: {
-    label: '흩뿌리기', desc: '장면 에셋(나무·바위·풀·소품)을 고리 모양 영역에 흩뿌림. 땅 높이에 맞추고, 원하면 플레이 공간(림 안)을 피함.',
+    label: '흩뿌리기', desc: '장면 에셋(나무·바위·풀·소품)을 고리 모양 영역에 흩뿌림. 땅 높이에 맞추고, 원하면 플레이 공간(림 안)을 피함. 하나씩 옮기기·돌리기·크기·지우기는 손으로(edits).',
+    objects: true,
     params: {
       asset: A('에셋'), count: N('개수', 0, 1000, 1, 40, '개'), rMin: N('안쪽 반지름', 0, 400, 0.1, 27, 'm'), rMax: N('바깥 반지름', 0, 400, 0.1, 72, 'm'),
       scaleMin: N('최소 크기', 0.2, 4, 0.05, 0.8, '배'), scaleMax: N('최대 크기', 0.2, 5, 0.05, 1.3, '배'), variants: N('모양 가짓수', 1, 8, 1, 4, '개'),
       avoidPlay: B('플레이 공간 피하기', true), margin: N('플레이 공간 여유', 0, 20, 0.1, 1.5, 'm'), sink: N('땅에 묻기', 0, 1, 0.01, 0.05, 'm'),
+      clump: N('무리 짓기', 0, 0.95, 0.05, 0, ''), clumpR: N('무리 크기', 1, 30, 0.5, 4, 'm'),
     },
     build(p, ctx) {
       const r = ctx.rng, cr = ctx.info.crater;
       if (!p.asset || !ctx.asset(p.asset, 1)) return { pieces: [] };
-      const byMat = new Map(), instances = [];
-      const lo = Math.min(p.rMin, p.rMax), hi = Math.max(p.rMin, p.rMax);
+      const cands = [];
+      const lo = Math.min(p.rMin, p.rMax), hi = Math.max(p.rMin, p.rMax), leaders = [];
       let tries = 0;
-      while (instances.length < p.count && tries++ < p.count * 6) {
-        const a = r.next() * 360, d = Math.sqrt(lerp(lo * lo, hi * hi, r.next())), [x, z] = polar(d, a);
+      while (cands.length < p.count && tries++ < p.count * 6) {
+        // clump > 0: some objects join an earlier one (a group leader) as smaller neighbours around it
+        const join = p.clump > 0 && leaders.length > 0 && r.next() < p.clump;
+        let x, z, scJ = 0;
+        if (join) {
+          const L = leaders[Math.floor(r.next() * leaders.length)], [ox, oz] = polar(p.clumpR * (0.3 + 0.7 * r.next()) * (L.sc / p.scaleMax) ** 0.5, r.next() * 360);
+          x = L.x + ox; z = L.z + oz; scJ = L.sc * lerp(0.35, 0.75, r.next());
+          const d = Math.hypot(x, z); if (d < lo - p.clumpR * 0.5 || d > hi + p.clumpR * 0.25) continue; // stay near the ring
+        } else { const a = r.next() * 360, d = Math.sqrt(lerp(lo * lo, hi * hi, r.next())); [x, z] = polar(d, a); }
         const wx = x + ctx.at[0], wz = z + ctx.at[2];
         if (p.avoidPlay && cr && Math.hypot(wx - cr.at[0], wz - cr.at[2]) < cr.rimOuterR + p.margin) continue;
         const y = ctx.heightAt(wx, wz) ?? ctx.at[1]; // no ground part: stand on the part's own height
-        const variant = 1 + Math.floor(r.next() * p.variants), yaw = r.next() * 360, sc = lerp(p.scaleMin, p.scaleMax, r.next());
-        const m = mat.trs([x, y - ctx.at[1] - p.sink, z], [0, (yaw * Math.PI) / 180, 0], [sc, sc, sc]);
-        for (const q of ctx.asset(p.asset, variant).parts) { if (!byMat.has(q.mat)) byMat.set(q.mat, { pos: [], uv: [], hasUv: false }); const e = byMat.get(q.mat); e.pos.push(applyMat(m, q.pos)); if (q.uv) { e.hasUv = true; e.uv.push(q.uv); } else e.uv.push(new Float32Array((q.pos.length / 3) * 2)); }
-        instances.push({ asset: p.asset, variant, pos: [+wx.toFixed(3), +(y - p.sink).toFixed(3), +wz.toFixed(3)], yaw: +yaw.toFixed(1), s: +sc.toFixed(3) });
+        const variant = 1 + Math.floor(r.next() * p.variants), yaw = r.next() * 360;
+        let sc = lerp(p.scaleMin, p.scaleMax, r.next());
+        if (join) sc = Math.max(p.scaleMin * 0.5, scJ);
+        else if (p.clump > 0) { sc = lerp(sc, p.scaleMax, 0.5); leaders.push({ x, z, sc }); } // leaders lean big
+        cands.push({ k: cands.length, wx, wz, y: y - p.sink, variant, yaw, sc });
       }
       const glow = new Set(['ember', 'crystal', 'lava', 'lavaGlow']);
-      const pieces = [...byMat].map(([m, e]) => ({ mat: m, role: 'dress', outline: !glow.has(m) && !e.hasUv, pos: e.pos.flat(), ...(e.hasUv ? { uv: e.uv.flatMap((u) => [...u]) } : {}) }));
-      return { pieces, instances };
+      return placeObjects(p, ctx, cands, { outline: (m) => !glow.has(m) });
     },
   },
   // ---------------------------------------------------------------------------------------------

@@ -10,9 +10,13 @@
 //   { op: 'asset',  id, gen?, params? }                    add or change a map asset (params merge; gen needed for a new one)
 //   { op: 'removeAsset', id }
 //   { op: 'palette', colors: { material: '#rrggbb' | null } }  set (or with null, remove) material colour overrides
+//   { op: 'look', values: { key: value | null } } screen look (style.js LOOK: light, bloom, fog, sky, lava, sparks); null = style's own
+//   { op: 'style', style }                                       look of the whole scene (toon-warm, toon-soft, real, volcanic)
+//   { op: 'object', id, k, pos?: [x, z], yaw?, s?, del?, reset? }  hand edit on one scattered object (k = object number);
+//                                                       reset: true = that object back to generated, reset: 'all' = every object
 // applyOps returns { scene, changes: [text], errors: [text] }. Errors skip that op but keep the others.
 import { PARTS } from './parts.js';
-import { STYLES } from './style.js';
+import { STYLES, LOOK, normalizeLook, styleOf } from './style.js';
 import { normalizeScene, clampParam } from './scene.js';
 import { GENERATORS, clampAssetParams, generatorCatalog } from './assets/registry.js';
 
@@ -63,6 +67,24 @@ export function applyOps(input, ops) {
         const to = String(o.to).replace(/[^a-zA-Z0-9_-]/g, '_'); if (find(to)) throw new Error(`이미 있는 id입니다: ${to}`);
         for (const n of scene.notes) if (n.parts) n.parts = n.parts.map((x) => (x === p.id ? to : x));
         changes.push(`이름: ${p.id} → ${to}`); p.id = to;
+      } else if (o.op === 'look') {
+        const st = styleOf({ ...scene, look: null });
+        const next = { ...(scene.look || {}) };
+        for (const [k, v] of Object.entries(o.values || {})) {
+          const spec = LOOK[k];
+          if (!spec) throw new Error(`없는 화면 효과입니다: ${k}. 있는 것: ${Object.keys(LOOK).join(', ')}`);
+          if (!spec.when(st)) throw new Error(`${k}(${spec.label})는 이 스타일(${scene.style})에는 없습니다.`);
+          if (v == null) { if (k in next) { delete next[k]; changes.push(`화면 효과: ${spec.group} ${spec.label} 원래대로`); } continue; }
+          const clean = normalizeLook({ [k]: v });
+          if (!clean) throw new Error(`${k} 값이 맞지 않습니다: ${v}${spec.type === 'color' ? ' (#rrggbb)' : ` (${spec.min}~${spec.max})`}`);
+          next[k] = clean[k];
+          changes.push(`화면 효과: ${spec.group} ${spec.label} ${scene.look?.[k] ?? spec.get(st)} → ${clean[k]}`);
+        }
+        if (o.reset === 'all' || o.reset === true) { if (scene.look) changes.push('화면 효과: 모두 원래대로'); delete scene.look; }
+        else if (Object.keys(next).length) scene.look = next; else delete scene.look;
+      } else if (o.op === 'style') {
+        if (!STYLES[o.style]) throw new Error(`없는 스타일입니다: ${o.style}. 있는 스타일: ${Object.entries(STYLES).map(([k, v]) => `${k}(${v.label})`).join(', ')}`);
+        if (o.style !== scene.style) { changes.push(`스타일: ${scene.style} → ${o.style}`); scene.style = o.style; }
       } else if (o.op === 'palette') {
         const known = STYLES[scene.style].materials;
         scene.palette = { ...(scene.palette || {}) };
@@ -77,6 +99,11 @@ export function applyOps(input, ops) {
         if (!o.text) throw new Error('note에는 text가 필요합니다.');
         scene.notes.push(o.parts ? { text: String(o.text), parts: o.parts } : { text: String(o.text) });
         changes.push(`결정 기록: ${o.text}`);
+      } else if (o.op === 'view' && o.del) {
+        if (!scene.views[o.name]) throw new Error(`없는 각도입니다: ${o.name}`);
+        if (Object.keys(scene.views).length < 2) throw new Error('마지막 각도는 지울 수 없습니다.');
+        delete scene.views[o.name];
+        changes.push(`각도 지움: ${o.name}`);
       } else if (o.op === 'view') {
         if (!o.name || !o.pos || !o.look) throw new Error('view에는 name, pos, look이 필요합니다.');
         scene.views[o.name] = { pos: o.pos.map(Number), look: o.look.map(Number), fov: Number(o.fov) || 40 };
@@ -102,7 +129,28 @@ export function applyOps(input, ops) {
         const users = scene.parts.filter((p) => Object.values(p.params || {}).includes(o.id)).map((p) => p.id);
         if (users.length) throw new Error(`쓰는 부품이 있어 지울 수 없습니다: ${users.join(', ')}`);
         delete scene.assets[o.id]; changes.push(`에셋 삭제: ${o.id}`);
-      } else throw new Error('모르는 연산입니다. set, move, add, remove, hide, rename, note, view, asset, removeAsset 중 하나입니다.');
+      } else if (o.op === 'object') {
+        const p = find(o.id); if (!p) throw new Error(`없는 부품입니다: ${o.id}`);
+        if (!PARTS[p.part]?.objects) throw new Error(`${p.id}(${PARTS[p.part]?.label || p.part})는 하나씩 고칠 오브젝트가 없습니다. 흩뿌리기·땅 덮개 부품만 됩니다.`);
+        const edits = { ...(p.edits || {}) };
+        if (o.reset === 'all') { const n = Object.keys(edits).length; delete p.edits; if (n) changes.push(`${p.id}: 손으로 고친 오브젝트 ${n}개를 모두 원래대로`); continue; }
+        const k = Number(o.k); if (!Number.isInteger(k) || k < 0) throw new Error('k(오브젝트 번호, 0부터)가 필요합니다.');
+        if (k >= (p.params.count ?? Infinity)) throw new Error(`${p.id}에는 ${k}번 오브젝트가 없습니다 (개수 ${p.params.count}).`);
+        const before = edits[k];
+        if (o.reset) delete edits[k];
+        else if (o.del) edits[k] = { del: true };
+        else {
+          const e = { ...(before?.del ? {} : before || {}) };
+          if (o.pos) e.pos = [Number(o.pos[0]), Number(o.pos[o.pos.length === 3 ? 2 : 1])];
+          if (o.yaw !== undefined) e.yaw = Number(o.yaw);
+          if (o.s !== undefined) e.s = Number(o.s);
+          edits[k] = e;
+        }
+        p.edits = edits;
+        const after = edits[k];
+        const say = (e) => (!e ? '생성된 대로' : e.del ? '지움' : [e.pos && `위치 (${e.pos.map((v) => +v.toFixed(2)).join(', ')})`, e.yaw !== undefined && `돌림 ${+e.yaw.toFixed(1)}°`, e.s !== undefined && `크기 ${+e.s.toFixed(2)}배`].filter(Boolean).join(' · '));
+        if (JSON.stringify(before) !== JSON.stringify(after)) changes.push(`${p.id} #${k}: ${say(before)} → ${say(after)}`);
+      } else throw new Error('모르는 연산입니다. set, move, add, remove, hide, rename, note, view, asset, removeAsset, palette, style, look, object 중 하나입니다.');
 
     } catch (e) {
       errors.push(`${tag}: ${e.message}`);

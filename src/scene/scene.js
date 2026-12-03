@@ -2,7 +2,8 @@
 //
 // scene = {
 //   format: 1, name, units: 'm', style: 'toon-warm', seed,
-//   parts: [{ id, part, params: {...}, at: [x, y, z], yaw: deg }],   // order matters: later parts may query earlier ones
+//   parts: [{ id, part, params: {...}, at: [x, y, z], yaw: deg, edits? }],   // order matters: later parts may query earlier ones
+//     edits (scatter, groundCover): hand edits per object number k = { k: { pos: [x, z] world, yaw, s } | { del: true } }
 //   views: { name: { pos: [x,y,z], look: [x,y,z], fov } },
 //   notes: [{ text, parts?: [ids] }]                                   // design decisions, kept with the map
 // }
@@ -11,8 +12,9 @@
 import { PARTS } from './parts.js';
 import { mat, applyMat } from './geom.js';
 import { makeRng, stageSeed, fingerprint } from '../core/rng.js';
-import { STYLES, DEFAULT_STYLE } from './style.js';
+import { STYLES, DEFAULT_STYLE, bakeColor, normalizeLook } from './style.js';
 import { GENERATORS, clampAssetParams, buildAsset } from './assets/registry.js';
+import { shadeGround } from './groundshade.js';
 
 export const SCENE_FORMAT = 1;
 
@@ -29,6 +31,8 @@ export function normalizeScene(input) {
     const def = PARTS[p.part];
     const out = { id: String(p.id || `${p.part}_${k}`), part: p.part, params: {}, at: (p.at || [0, 0, 0]).slice(0, 3).map(Number), yaw: Number(p.yaw) || 0 };
     if (p.hidden) out.hidden = true;
+    const edits = normalizeEdits(p.edits);
+    if (edits) out.edits = edits;
     if (!def) { out.params = p.params || {}; return out; }
     for (const [key, spec] of Object.entries(def.params)) out.params[key] = clampParam(spec, p.params?.[key]);
     return out;
@@ -45,9 +49,29 @@ export function normalizeScene(input) {
   const pal = {};
   for (const [k, v] of Object.entries(s.palette || {})) if (STYLES[s.style].materials[k] && /^#[0-9a-fA-F]{6}$/.test(String(v))) pal[k] = String(v).toLowerCase();
   if (Object.keys(pal).length) s.palette = pal; else delete s.palette;
+  // screen look values (light, bloom, fog, sky, lava, sparks): look only, not part of the hash
+  const look = normalizeLook(s.look);
+  if (look) s.look = look; else delete s.look;
   s.views = s.views || {};
   s.notes = s.notes || [];
   return s;
+}
+
+// hand edits on single scattered objects: keys are object numbers, values { pos: [x, z], yaw, s } or { del: true }
+export function normalizeEdits(input) {
+  if (!input || typeof input !== 'object') return null;
+  const r3 = (v) => +Number(v).toFixed(3), out = {};
+  for (const [key, v] of Object.entries(input)) {
+    const k = Number(key);
+    if (!Number.isInteger(k) || k < 0 || k > 99999 || !v || typeof v !== 'object') continue;
+    if (v.del) { out[k] = { del: true }; continue; }
+    const o = {};
+    if (Array.isArray(v.pos) && v.pos.length >= 2 && Number.isFinite(Number(v.pos[0])) && Number.isFinite(Number(v.pos[1]))) o.pos = [r3(v.pos[0]), r3(v.pos[1])];
+    if (v.yaw !== undefined && Number.isFinite(Number(v.yaw))) o.yaw = +((((Number(v.yaw) % 360) + 360) % 360).toFixed(1));
+    if (v.s !== undefined && Number.isFinite(Number(v.s))) o.s = r3(Math.min(20, Math.max(0.05, Number(v.s))));
+    if (Object.keys(o).length) out[k] = o;
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 export function clampParam(spec, v) {
@@ -93,7 +117,7 @@ export function buildScene(input) {
     assetCache: new Map(),
     // vertex colour of material `mat` with the scene's palette override applied: the hex is scaled by override / style colour
     tint(mat, hex) {
-      const over = scene.palette?.[mat], base = STYLES[scene.style].materials[mat]?.color;
+      const over = scene.palette?.[mat], base = bakeColor(STYLES[scene.style].materials[mat]); // textured volcanic ground: its plain colour is the reference
       if (!over || !base) return hex;
       const ch = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
       const b = ch(base), o = ch(over), c = ch(hex);
@@ -126,26 +150,33 @@ export function buildScene(input) {
   };
   const markers = [];
   const perPart = {};
+  const terrainParts = new Set(); // parts that registered ground height (their own pieces do not shade the ground)
+  const objects = {}; // partId -> [{ k, asset, variant, pos, yaw, s, edited }] for hand editing
   for (const p of scene.parts) {
     const def = PARTS[p.part];
     if (!def || p.hidden) continue;
     const rng = makeRng(stageSeed(scene.seed, p.id));
     const world = mat.trs(p.at, [0, (p.yaw * Math.PI) / 180, 0]);
-    const out = def.build(p.params, { ...ctx, asset: ctx.asset.bind(ctx), rng, world, at: p.at, yaw: p.yaw, register: (f) => ctx.surfaces.push(f), info: ctx.info, seed: stageSeed(scene.seed, p.id) });
+    const out = def.build(p.params, { ...ctx, asset: ctx.asset.bind(ctx), rng, world, at: p.at, yaw: p.yaw, edits: p.edits || {}, register: (f) => { terrainParts.add(p.id); ctx.surfaces.push(f); }, info: ctx.info, seed: stageSeed(scene.seed, p.id) });
     let tris = 0;
     for (const pc of out.pieces || []) {
       const pos = new Float32Array(applyMat(world, pc.pos)); // parts build in local space
       const piece = { partId: p.id, mat: pc.mat, role: pc.role || 'solid', outline: pc.outline !== false && pc.role !== 'ref', pos };
       if (pc.col) piece.col = new Float32Array(pc.col);
       if (pc.uv && pc.uv.length === (pos.length / 3) * 2) piece.uv = new Float32Array(pc.uv);
+      if (pc.inst) piece.inst = pc.inst; // [object k, triangles, ...] in triangle order (for picking one object)
       pieces.push(piece);
       tris += pos.length / 9;
     }
     for (const it of out.instances || []) instances.push({ partId: p.id, ...it });
+    if (out.objects) objects[p.id] = out.objects;
     for (const m of out.markers || []) markers.push({ partId: p.id, ...m, pos: applyMat(world, m.pos).map((v) => +v.toFixed(3)) });
     perPart[p.id] = { part: p.part, tris, pieces: (out.pieces || []).length };
   }
+  // ground colour: contact shade under objects, worn patches where people step on and off
+  const shade = shadeGround(pieces, ctx, { terrain: terrainParts, dust: ctx.tint('path', STYLES[scene.style].materials.path?.color || '#b8a690'), seed: scene.seed });
   const stats = {
+    shade,
     parts: Object.keys(perPart).length,
     pieces: pieces.length,
     tris: pieces.reduce((s, pc) => s + pc.pos.length / 9, 0),
@@ -155,5 +186,5 @@ export function buildScene(input) {
   };
   const hash = fingerprint(JSON.stringify(scene.parts), JSON.stringify(scene.assets), ...(scene.style !== DEFAULT_STYLE ? [`style:${scene.style}`] : []), ...(scene.palette ? [JSON.stringify(scene.palette)] : []), ...pieces.flatMap((pc) => (pc.col ? [pc.pos, pc.col] : [pc.pos])));
   stats.instances = instances.length;
-  return { scene, pieces, markers, instances, stats, hash };
+  return { scene, pieces, markers, instances, objects, stats, hash };
 }

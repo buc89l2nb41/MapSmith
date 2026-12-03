@@ -5,6 +5,7 @@
 //   <out>/collision.glb    collision:walk, collision:solid (no materials)
 //   <out>/baked_full.glb   LOD0 statics + instanced props as nodes (what the baked viewer and engines see as "the map")
 //   <out>/palette.png, markers.json, bake.json (report), scene.json (the source scene)
+//   <out>/look.js, textures.js, lavashader.js, look.json  the screen effects: the editor's own three.js code + this map's values
 //   <out>/bundle.json      the index an engine reads first (format below, docs/BUNDLE.md)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,6 +14,7 @@ import { bakeScene } from './bake.js';
 import { writeGlb, yawQuat } from './gltf.js';
 import { encodePNG } from '../export/png.js';
 import { genPixels } from '../scene/textures.js';
+import { bakeColor, isGlow, styleOf } from '../scene/style.js';
 
 export function writeBake(scene, profile, outDir, opts = {}) {
   const t0 = performance.now();
@@ -58,10 +60,28 @@ export function writeBake(scene, profile, outDir, opts = {}) {
 
   put('markers.json', JSON.stringify({ units: 'm, Y up (glTF axes)', note: '이름과 위치만 있는 자리 표시입니다. 동작은 게임 쪽이 정합니다.', markers: b.markers }, null, 1));
   put('scene.json', JSON.stringify(b.scene, null, 2));
+  for (const [f, data] of Object.entries(lookFiles(b.scene))) put(f, data);
   const report = { ...b.report, files, writeMs: +(performance.now() - t0).toFixed(1) };
   put('bake.json', JSON.stringify(report, null, 2));
   put('bundle.json', JSON.stringify(makeBundle(b, report, inst, texNames), null, 1));
   return { dir: outDir, report, files };
+}
+
+const LOOK = { code: 'look.js', values: 'look.json' };
+// the screen effects: the editor's own three.js code and this scene's values (changed: the ones a person set for this map)
+function lookFiles(scene) {
+  const { assetRules, ...style } = styleOf(scene), out = { [LOOK.values]: JSON.stringify({ style: scene.style, changed: Object.keys(scene.look || {}), ...style }, null, 1) };
+  for (const f of [LOOK.code, 'textures.js', 'lavashader.js']) out[f] = fs.readFileSync(new URL(`../scene/${f}`, import.meta.url));
+  return out;
+}
+// Put only the screen effects of a scene into a map that is already baked; its shapes and collision stay as they are.
+export function writeLook(scene, dir) {
+  const file = path.join(dir, 'bundle.json'), bundle = JSON.parse(fs.readFileSync(file, 'utf8')), files = lookFiles(scene);
+  if (bundle.style !== scene.style) throw new Error(`맵은 ${bundle.style}, 장면은 ${scene.style} 스타일입니다. 스타일이 바뀌면 맵을 다시 구워야 합니다.`);
+  for (const [f, data] of Object.entries(files)) fs.writeFileSync(path.join(dir, f), data);
+  bundle.files.look = LOOK;
+  fs.writeFileSync(file, JSON.stringify(bundle, null, 1));
+  return Object.keys(files);
 }
 
 export const BUNDLE_FORMAT = 'mapsmith-bundle';
@@ -85,13 +105,13 @@ function makeBundle(b, report, inst, texNames = []) {
     units: 'm', axes: { up: '+Y', handedness: 'right', note: 'glTF 축 그대로. 언리얼 5.4 glTF 가져오기: (x, y, z) m → (x, z, y) × 100 cm, 세로축 회전은 부호가 바뀜 (2026-11-30 측정, docs/BUNDLE.md)' },
     files: {
       lods: Array.from({ length: lodCount }, (_, l) => ({ file: `map_lod${l}.glb`, cell_m: report.settings.lodCells[l], tris: b.statics.reduce((s, st) => s + st.lods[l].tris, 0) })),
-      textures: texNames.map((t) => `textures/${t}.png`), props: 'props.glb', instances: 'instances.json', collision: 'collision.glb', full: 'baked_full.glb', palette: 'palette.png', markers: 'markers.json', scene: 'scene.json', report: 'bake.json',
+      textures: texNames.map((t) => `textures/${t}.png`), props: 'props.glb', instances: 'instances.json', collision: 'collision.glb', full: 'baked_full.glb', palette: 'palette.png', markers: 'markers.json', look: LOOK, scene: 'scene.json', report: 'bake.json',
     },
     statics: b.statics.map((s) => ({ name: s.name, bounds_m: (() => { const bx = box(); const p = s.lods[0].pos; for (let i = 0; i < p.length; i += 3) grow(bx, p[i], p[i + 1], p[i + 2]); return r3(bx); })(), role: s.role, mat: s.mat, glow: s.glow, vertexColor: s.vertexColor, parts: s.parts, trisPerLod: s.lods.map((l) => l.tris) })),
     instanceGroups: inst.map((k) => ({ asset: k.asset, gen: k.gen, variant: k.variant, count: k.transforms.length, meshes: k.meshes.lod0.length })),
     collision: b.collision.map((c) => ({ name: c.name, role: c.role, tris: c.tris, use: '보이지 않음, 충돌만. 엔진에서 복잡한 충돌을 단순 충돌로 사용' })),
-    materials: Object.fromEntries([...usedMats].sort().map((m) => [m, { color: style.materials[m]?.color, kind: style.materials[m]?.kind, glow: style.materials[m]?.kind === 'glow', paletteUV: b.palette.uv[m] || null, ...(texNames.includes(style.materials[m]?.tex) ? { texture: `textures/${style.materials[m].tex}.png`, alphaMask: 0.5, uv: '메시 자체 UV(TEXCOORD_0)' } : {}) }])),
-    shading: { model: 'toon 3단 + 잉크 외곽선', note: '빛·그림자는 엔진이 정합니다. 색은 팔레트 칸(UV) 또는 꼭짓점 색(lava 등).' },
+    materials: Object.fromEntries([...usedMats].sort().map((m) => [m, { color: bakeColor(style.materials[m]), kind: style.materials[m]?.kind, glow: isGlow(style.materials[m]), paletteUV: b.palette.uv[m] || null, ...(texNames.includes(style.materials[m]?.tex) ? { texture: `textures/${style.materials[m].tex}.png`, alphaMask: 0.5, uv: '메시 자체 UV(TEXCOORD_0)' } : {}) }])),
+    shading: { model: style.render === 'pbr' ? '질감 + 빛 번짐' : `toon ${style.bands.length}단 + 잉크 외곽선`, note: 'three.js 게임은 files.look을 불러오면 에디터와 같은 화면이 됩니다. 다른 엔진은 look.json의 값을 참고해 직접 그립니다. 색은 팔레트 칸(UV) 또는 꼭짓점 색(lava 등).' },
     expect: {
       staticMeshes: b.statics.length, instanceGroups: inst.length, instances: inst.reduce((s, k) => s + k.transforms.length, 0),
       trisPerLodStatic: Array.from({ length: lodCount }, (_, l) => b.statics.reduce((s, st) => s + st.lods[l].tris, 0)),

@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "mapsmith",
   "name": "MapSmith",
-  "summary": "대화로 3D 게임 맵을 만드는 도우미입니다. 장면 파일을 부품·연산으로 고치고(scene_patch), 그림으로 보고(scene_render), 게임 프로필 기준으로 맵 모양을 재고(scene_check), 게임에 넣을 묶음으로 굽습니다(scene_bake: LOD GLB·인스턴스·콜리전·팔레트·bundle.json). 예전 들판 생성기도 있습니다.",
+  "summary": "대화로 3D 게임 맵을 만드는 도우미입니다. 장면 파일을 부품·연산으로 고치고(scene_patch), 그림으로 보고(scene_render), 게임 프로필 기준으로 맵 모양을 재고(scene_check), 장면 에디터를 열어 사람이 손으로(휴대폰도) 부품과 나무·바위 하나하나를 옮기게 하고(scene_edit), 게임에 넣을 묶음으로 굽습니다(scene_bake: LOD GLB·인스턴스·콜리전·팔레트·bundle.json). 예전 들판 생성기도 있습니다.",
   "requires": { "node": ">=22.18" },
   "install": { "check": ["node_modules/@modelcontextprotocol/sdk", "node_modules/zod"], "command": "npm install" },
   "mcp": { "command": "node makerhub/server.ts" },
@@ -41,6 +41,7 @@
     "brief_confirm": { "paid": false, "produces": ["txt", "json"] },
     "brief_reopen": { "paid": false, "produces": ["txt", "json"] },
     "scene_bake": { "paid": false, "produces": ["glb", "json", "png"], "test": { "arguments": { "file": "scenes/caldera.scene.json" } } },
+    "scene_edit": { "paid": false, "produces": ["txt", "json"] },
     "scene_render": {
       "paid": false,
       "produces": ["jpg"],

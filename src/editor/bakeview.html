@@ -53,7 +53,7 @@ view.setView(v); controls.target.set(...v.look); controls.update();
 document.getElementById('info').textContent = `베이크 파일 ${file} · 메시 ${pieces.length} · 삼각형 ${tris.toLocaleString()}`;
 document.body.dataset.ready = '1';
 document.body.dataset.tris = String(tris);
-(function loop() { requestAnimationFrame(loop); controls.update(); view.render(); })();
+(function loop() { requestAnimationFrame(loop); controls.update(); view.setFocus(controls.target); view.render(); })();
 </script>
 </body>
 </html>

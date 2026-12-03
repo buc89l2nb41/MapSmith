@@ -233,6 +233,18 @@ console.log('베이크');
   ok(files.every((f) => glbOk(f)), `GLB 6개 구조가 맞음 (${files.join(', ')})`);
   const full = glbOk('baked_full.glb');
   ok(full.nodes.filter((n) => n.extras?.instanceOf).length >= A.instances, 'baked_full.glb에 인스턴스가 노드로 들어감');
+  {
+    const { writeLook } = await import('../src/bake/write.mjs');
+    const { pathToFileURL } = await import('node:url');
+    const read = (f) => fs.readFileSync(path.join(dir, f)), L = JSON.parse(read('bundle.json')).files.look, glb = read('map_lod0.glb');
+    const mod = await import(pathToFileURL(path.resolve(dir, L.code)).href);
+    ok(typeof mod.createLook === 'function' && JSON.parse(read(L.values)).materials.lava, '화면 효과(그리는 코드와 값)가 맵에 같이 들어감');
+    writeLook({ ...cal, look: { ...(cal.look || {}), lavaHeat: 2 } }, dir);
+    const v = JSON.parse(read(L.values));
+    let refused = false;
+    try { writeLook({ ...cal, style: 'toon-soft' }, dir); } catch { refused = true; }
+    ok(v.lava?.heat === 2 && v.changed.includes('lavaHeat') && read('map_lod0.glb').equals(glb) && refused, '효과만 다시 넣기: 맵 모양은 그대로, 스타일이 다르면 거절');
+  }
   const inst = JSON.parse(fs.readFileSync(path.join(dir, 'instances.json'), 'utf8'));
   ok(inst.instances.reduce((s, k) => s + k.transforms.length, 0) === A.instances, 'instances.json 위치 수 = 인스턴스 수');
   const pal = PNG.sync.read(fs.readFileSync(path.join(dir, 'palette.png')));
@@ -267,7 +279,7 @@ console.log('참고 이미지');
   ok(br.length === 2 && Math.abs(yaws[0] - 45) < 5 && Math.abs(yaws[1] - 135) < 5 && br.every((b) => Math.abs(b.params.length - 39) < 4 && Math.abs(b.params.width - 3.2) < 1), `스케치 왕복: 다리 2개, 방향 ${yaws.join('°/')}°(45/135), 길이 ${br.map((b) => b.params.length).join('/')} m(39)`);
   const lg = op('ledge').map((l) => l.params.deg).sort((a, b) => a - b);
   ok(lg.length === 2 && Math.abs(lg[0] - 160) < 3 && Math.abs(lg[1] - 335) < 3, `스케치 왕복: 곶 ${lg.join('°, ')}°(160, 335)`);
-  ok(op('spawnPoint').length === 4 && op('scatter').some((o) => o.params.asset === 'burnt_tree' && o.params.count === 40), '스케치 왕복: 스폰 4, 탄 나무 40그루(장면의 에셋을 씀)');
+  ok(op('spawnPoint').length === 4 && op('scatter').some((o) => o.params.asset === 'burnt_tree' && Math.abs(o.params.count - 40) <= 2), `스케치 왕복: 스폰 4, 탄 나무 ${op('scatter').find((o) => o.params.asset === 'burnt_tree')?.params.count}그루(40, 무리 지어 겹친 점은 하나로 읽힘 ±2)`);
   ok(Object.values(RI.compareSketches(sk, sk)).every((v) => (v.count ? v.count[0] === v.count[1] : v === 1)), '같은 스케치끼리 비교하면 겹친 비율 1, 점 개수 같음');
   // the hand-drawn-style test sketch (tools/fixtures/sketch_volcano.png): one bridge W–E, three capes
   const fx = await decodeImage('tools/fixtures/sketch_volcano.png');
@@ -374,6 +386,105 @@ console.log('브리프');
   ok(ro.ok && ro.brief.stage === 'refine' && !ro.brief.gates.bake && ro.brief.gates.concept, '다시 열면 ③, 확정 B만 지움');
   const an = B.applyAnswer(b, { decisions: ['다리 3.2 m'], rejected: [{ text: '난간', why: '안 떨어짐' }], refs: [{ file: 'a.png', kind: 'topdown' }, { file: 'a.png' }] });
   ok(an.brief.decisions.length === 1 && an.brief.rejected[0].why === '안 떨어짐' && an.brief.refs.length === 1 && an.brief.refs[0].kind === 'topdown', '결정·버린 안(이유)·참고 이미지(같은 파일은 한 번)');
+}
+
+console.log('\n[손으로 고치기 (M11)]');
+{
+  const { buildScene, normalizeScene } = await import('../src/scene/scene.js');
+  const { applyOps } = await import('../src/scene/patch.js');
+  const cal = JSON.parse(fs.readFileSync('scenes/caldera.scene.json', 'utf8'));
+  const b0 = buildScene(cal), rocks0 = b0.objects.rim_rocks;
+  const o = rocks0[4];
+  let r = applyOps(cal, [{ op: 'object', id: 'rim_rocks', k: o.k, pos: [o.pos[0] + 3, o.pos[2] - 2], yaw: 45, s: 1.5 }, { op: 'object', id: 'rim_rocks', k: 7, del: true }]);
+  ok(r.changes.length === 2 && !r.errors.length, `오브젝트 하나 옮기기·지우기 연산 (${r.changes.join(' / ')})`);
+  const b1 = buildScene(r.scene), o1 = b1.objects.rim_rocks.find((x) => x.k === o.k);
+  ok(o1.edited && Math.abs(o1.pos[0] - o.pos[0] - 3) < 1e-3 && o1.yaw === 45 && o1.s === 1.5 && !b1.objects.rim_rocks.some((x) => x.k === 7), '옮긴 자리·돌림·크기가 그대로, 지운 것은 없음');
+  ok(b1.instances.length === b0.instances.length - 1 && b1.hash !== b0.hash, `인스턴스 ${b0.instances.length} → ${b1.instances.length}, 해시가 바뀜`);
+  ok(b1.objects.rim_rocks.filter((x) => x.k !== o.k).every((x) => { const y = rocks0.find((q) => q.k === x.k); return JSON.stringify(y.pos) === JSON.stringify(x.pos); }), '나머지 바위는 제자리');
+  const pc = b1.pieces.find((q) => q.partId === 'rim_rocks');
+  ok(pc.inst.filter((_, i) => i % 2).reduce((a, v) => a + v, 0) === pc.pos.length / 9, '메시 조각의 오브젝트 번호표가 삼각형 수와 맞음 (화면에서 하나를 고를 때 씀)');
+  const more = buildScene(applyOps(r.scene, [{ op: 'set', id: 'rim_rocks', params: { count: 40 } }]).scene);
+  ok(JSON.stringify(more.objects.rim_rocks.find((x) => x.k === o.k).pos) === JSON.stringify(o1.pos), '개수를 늘려도 손으로 옮긴 바위는 그 자리 (번호가 그대로)');
+  const back = buildScene(applyOps(r.scene, [{ op: 'object', id: 'rim_rocks', reset: 'all' }]).scene);
+  ok(back.hash === b0.hash && !back.scene.parts.find((p) => p.id === 'rim_rocks').edits, '모두 원래대로 → 처음 해시와 같음');
+  ok(buildScene(normalizeScene(JSON.parse(JSON.stringify(r.scene)))).hash === b1.hash, '저장했다 다시 읽어도 같은 해시');
+  ok(applyOps(cal, [{ op: 'object', id: 'crater', k: 0, del: true }]).errors.length === 1 && applyOps(cal, [{ op: 'object', id: 'rim_rocks', k: 999 }]).errors.length === 1, '흩뿌리기가 아닌 부품·없는 번호는 거절');
+  const ns = normalizeScene({ parts: [{ id: 'x', part: 'scatter', edits: { 2: { pos: [1, 'a'] }, '-1': { del: true }, 3: { yaw: 400, s: 99 }, 5: { del: 1 } } }] }).parts[0].edits;
+  ok(!ns[2] && !ns['-1'] && ns[3].yaw === 40 && ns[3].s === 20 && ns[5].del === true, '장면 파일의 edits 정리 (잘못된 값 버림, 돌림 0~360, 크기 0.05~20)');
+  const { bakeScene } = await import('../src/bake/bake.js');
+  const bk = bakeScene(r.scene, JSON.parse(fs.readFileSync('profiles/bonkfire.json', 'utf8')));
+  const kitRocks = bk.kit.filter((k) => k.asset === 'rim_rock').reduce((a, k) => a + k.transforms.length, 0);
+  ok(kitRocks === rocks0.length - 1, `굽기에도 손 고침이 들어감: 바위 인스턴스 ${kitRocks} (${rocks0.length} - 1)`);
+}
+
+console.log('\n[맵 품질: 땅 색 · 무리 짓기]');
+{
+  const { buildScene } = await import('../src/scene/scene.js');
+  const cal = JSON.parse(fs.readFileSync('scenes/caldera.scene.json', 'utf8'));
+  const b = buildScene(cal);
+  const rim = b.pieces.find((p) => p.mat === 'rimAsh');
+  const lum = (i) => rim.col[i] + rim.col[i + 1] + rim.col[i + 2];
+  // rim vertex nearest a point (world xz)
+  const near = (x, z) => { let best = -1, bd = 1e9; for (let i = 0; i < rim.pos.length; i += 3) { const d = (rim.pos[i] - x) ** 2 + (rim.pos[i + 2] - z) ** 2; if (d < bd) { bd = d; best = i; } } return best; };
+  const noShade = buildScene({ ...cal, parts: cal.parts.filter((p) => !['rim_rocks', 'bridge_ne', 'bridge_nw', 'ledge_east', 'ledge_west'].includes(p.id)) });
+  const rim0 = noShade.pieces.find((p) => p.mat === 'rimAsh');
+  // rim vertices within 1 m of a rock: average brightness with and without the rocks
+  let sumA = 0, sumB = 0, cnt = 0;
+  for (let i = 0; i < rim.pos.length; i += 3) if (b.objects.rim_rocks.some((o) => Math.hypot(rim.pos[i] - o.pos[0], rim.pos[i + 2] - o.pos[2]) < 1)) { sumA += lum(i); sumB += rim0.col[i] + rim0.col[i + 1] + rim0.col[i + 2]; cnt++; }
+  ok(cnt > 10 && sumA / cnt < sumB / cnt - 0.05, `바위 밑동 둘레 땅이 더 어두움 (꼭짓점 ${cnt}개 평균 ${(sumB / cnt).toFixed(2)} → ${(sumA / cnt).toFixed(2)})`);
+  const j = near(19.5 * Math.SQRT1_2, -19.5 * Math.SQRT1_2); // bridge_ne end (yaw 45): worn ground
+  ok(lum(j) > rim0.col[j] + rim0.col[j + 1] + rim0.col[j + 2] + 0.05, `다리 끝 밟힌 자리가 더 밝음 (${(rim0.col[j] + rim0.col[j + 1] + rim0.col[j + 2]).toFixed(2)} → ${lum(j).toFixed(2)})`);
+  ok(b.stats.shade.wear === 6 && b.stats.shade.occupied > 0, `땅 색 패스: 밟힌 자리 ${b.stats.shade.wear}곳, 그늘 칸 ${b.stats.shade.occupied}`);
+  ok(rim.pos.every((v, k) => v === rim0.pos[k]), '땅 색만 바뀌고 땅 모양(꼭짓점)은 그대로');
+  // clump
+  // the caldera file has clump on its scatters; compare against the same scene without those values
+  const withClump = (c) => ({ ...cal, parts: cal.parts.map((p) => (p.id === 'burnt_trees' ? { ...p, params: Object.fromEntries(Object.entries({ ...p.params, clump: c, clumpR: c ? 7 : undefined }).filter(([, v]) => v !== undefined)) } : p)) });
+  const noClump = { ...cal, parts: cal.parts.map((p) => (p.id === 'burnt_trees' ? { ...p, params: Object.fromEntries(Object.entries(p.params).filter(([k]) => !k.startsWith('clump'))) } : p)) };
+  const flat = buildScene(noClump);
+  ok(buildScene(withClump(0)).hash === flat.hash, '무리 짓기 0이면 값이 없는 장면과 같은 해시');
+  const c1 = buildScene(withClump(0.7)), c2 = buildScene(withClump(0.7));
+  ok(c1.hash === c2.hash && c1.hash !== flat.hash, '무리 짓기: 두 번 지어도 같은 해시, 고르게 뿌린 것과는 다름');
+  const nn = (objs) => objs.reduce((s, o) => s + Math.min(...objs.filter((q) => q !== o).map((q) => Math.hypot(q.pos[0] - o.pos[0], q.pos[2] - o.pos[2]))), 0) / objs.length;
+  const d0 = nn(flat.objects.burnt_trees), d1 = nn(c1.objects.burnt_trees);
+  ok(d1 < d0 * 0.7 && c1.objects.burnt_trees.length === flat.objects.burnt_trees.length, `무리 짓기: 가장 가까운 이웃 평균 거리 ${d0.toFixed(1)} m → ${d1.toFixed(1)} m, 개수 같음`);
+}
+
+console.log('\n[화면 효과 (look)]');
+{
+  const { buildScene } = await import('../src/scene/scene.js');
+  const { applyOps } = await import('../src/scene/patch.js');
+  const { styleOf, lookTable, normalizeLook } = await import('../src/scene/style.js');
+  const cal = JSON.parse(fs.readFileSync('scenes/caldera.scene.json', 'utf8'));
+  const b0 = buildScene(cal);
+  let r = applyOps(cal, [{ op: 'look', values: { bloom: 1.6, lavaSpeed: 2.33, fogColor: '#ABCDEF' } }]);
+  ok(r.errors.length === 0 && r.changes.length === 3 && JSON.stringify(r.scene.look) === JSON.stringify({ bloom: 1.6, lavaSpeed: 2.35, fogColor: '#abcdef' }), `look 연산: 값 3개 (단계에 맞춰 반올림, 색은 소문자) ${JSON.stringify(r.scene.look)}`);
+  ok(buildScene(r.scene).hash === b0.hash, '화면 효과는 맵 모양·해시를 바꾸지 않음');
+  const st = styleOf(r.scene);
+  ok(st.bloom.strength === 1.6 && st.lava.speed === 2.35 && st.fog.color === '#abcdef' && styleOf(cal).bloom.strength === 0.6, '스타일에 반영되고, 원래 스타일 값은 그대로');
+  const t = lookTable(r.scene);
+  ok(t.bloom.changed && t.bloom.base === 0.6 && !t.exposure.changed && t.lavaSpeed.value === 2.35, '표: 지금 값·스타일 값·바꿨는지');
+  ok(!('lavaSpeed' in lookTable({ ...cal, style: 'toon-warm' })) && !('bloom' in lookTable({ ...cal, style: 'toon-warm' })), '카툰 스타일에는 빛 번짐·흐르는 용암 값이 없음');
+  const bad = applyOps(cal, [{ op: 'look', values: { nope: 1 } }]), wrong = applyOps({ ...cal, style: 'toon-warm' }, [{ op: 'look', values: { bloom: 1 } }]);
+  ok(bad.errors.length === 1 && wrong.errors.length === 1, `없는 값·이 스타일에 없는 값은 거절 (${wrong.errors[0]})`);
+  r = applyOps(r.scene, [{ op: 'look', values: { bloom: null } }]);
+  ok(!('bloom' in r.scene.look) && r.scene.look.lavaSpeed === 2.35, 'null이면 그 값만 원래대로');
+  r = applyOps(r.scene, [{ op: 'look', reset: 'all' }]);
+  ok(!r.scene.look, '모두 원래대로');
+  ok(JSON.stringify(normalizeLook({ embers: 12345, exposure: 'x', skyLow: 'red' })) === '{"embers":1000}', '범위 밖은 자르고, 잘못된 값은 버림');
+}
+
+console.log('\n[여기 없는 것 만들기]');
+{
+  const { fromElsewhere } = await import('../server/ask.mjs');
+  const { applyOps } = await import('../src/scene/patch.js');
+  const from = (host, origin) => fromElsewhere({ headers: { host, origin } });
+  ok(!from('127.0.0.1:5190', 'http://127.0.0.1:5190') && !from('localhost:5190') && from('127.0.0.1:5190', 'http://evil.test') && from('evil.test:5190', 'http://evil.test:5190'), '다른 사이트에서 온 부탁은 거절');
+  const cal = JSON.parse(fs.readFileSync('scenes/caldera.scene.json', 'utf8'));
+  let r = applyOps(cal, [{ op: 'view', name: 'tmp', pos: [1, 2, 3], look: [0, 0, 0] }]);
+  r = applyOps(r.scene, [{ op: 'view', name: 'tmp', del: true }]);
+  ok(!r.errors.length && !r.scene.views.tmp && r.scene.views.hero, '확인용 각도 지우기');
+  r = applyOps({ ...cal, views: { hero: cal.views.hero } }, [{ op: 'view', name: 'hero', del: true }]);
+  ok(r.errors.length === 1 && r.scene.views.hero, '마지막 각도는 지울 수 없음');
 }
 
 console.log(`\n${n - fails}/${n} 통과`);

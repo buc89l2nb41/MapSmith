@@ -40,7 +40,47 @@
   #caption { position: fixed; bottom: 54px; left: 50%; transform: translateX(-50%); max-width: 900px; background: #000c; color: #fff; padding: 10px 18px; border-radius: 10px; font-size: 18px; display: none; text-align: center; }
   #caption .who { color: var(--acc); font-weight: 700; margin-right: 8px; }
   #caption .tool { display: block; font-size: 13px; color: #c8b8aa; margin-top: 4px; font-family: Consolas, monospace; }
-  body.clean .panel, body.clean #views, body.clean #info { display: none; }
+  #tools { position: fixed; top: 62px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; align-items: center; background: #0c0908cc; border: 1px solid var(--line); border-radius: 10px; padding: 5px 8px; }
+  #tools .what { color: var(--acc); font-size: 12px; margin-left: 4px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .btns { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+  #mapSel, #styleSel { background: #120e0d; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; font: inherit; }
+  #ask { border: 1px solid #6a4a2a; border-radius: 8px; padding: 8px 10px; margin: 8px 0; background: #241b18; }
+  #ask h3 { font-size: 13px; margin: 0 0 6px; color: var(--acc); }
+  #ask textarea { width: 100%; resize: vertical; background: #120e0d; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: inherit; }
+  #ask .opt { display: inline-block; font-size: 12px; margin: 4px 10px 0 0; cursor: pointer; }
+  #ask .desc { margin: 0; } #askGo { background: #5a3a1c; border-color: #a06a30; }
+  #ask button:disabled { opacity: 0.5; cursor: default; }
+  #askLog { max-height: 220px; overflow-y: auto; }
+  #askLog div { font-size: 12px; padding: 5px 8px; border-radius: 6px; margin: 0 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #askLog .me { background: #3a2a1c; margin-left: 18px; } #askLog .claude { background: #1a1413; margin-right: 18px; } #askLog .err { color: #ff9a8a; } #askLog .now { color: var(--acc); }
+  #lookBox summary { cursor: pointer; font-size: 13px; margin: 6px 0 2px; color: var(--text); }
+  #look h3 { font-size: 11px; color: var(--dim); margin: 8px 0 2px; font-weight: 600; }
+  #look .row.changed label { color: #ffb070; }
+  #look .row input[type=color] { grid-column: 2; width: 64px; height: 22px; border: 1px solid var(--line); background: none; padding: 0; }
+  #look .row button.r { font-size: 11px; padding: 0 6px; }
+  .row.xyz { grid-template-columns: repeat(4, 1fr); } .row.xyz label { grid-column: 1 / 5; } .row.xyz output { display: none; }
+  .row.xyz input { width: 100%; background: #120e0d; color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 3px 4px; font: inherit; }
+  #tabs { display: none; }
+  #view { touch-action: none; }
+  @media (max-width: 1100px) {
+    html, body { font-size: 14px; }
+    #view { left: 0; right: 0; bottom: 52px; }
+    body.sheet #view { bottom: calc(48vh + 52px); } /* the 3D view stays above the open sheet */
+    .panel { top: auto; bottom: 52px; left: 0; right: 0; width: auto !important; height: 48vh; border: 0; border-top: 1px solid var(--line); transform: translateY(110%); transition: transform 0.18s; z-index: 5; }
+    .panel.open { transform: none; }
+    #tabs { display: flex; position: fixed; left: 0; right: 0; bottom: 0; height: 52px; background: #0c0908; border-top: 1px solid var(--line); z-index: 6; }
+    #tabs button { flex: 1; border: 0; border-radius: 0; background: transparent; font-size: 15px; }
+    #tabs button.on { background: #3a2a1c; color: var(--acc); }
+    #views { top: 8px; left: 8px; right: 8px; transform: none; overflow-x: auto; }
+    #tools { top: 58px; left: 8px; right: 8px; transform: none; overflow-x: auto; }
+    button { padding: 9px 12px; }
+    #tools button, #views button { white-space: nowrap; flex: none; padding: 8px 10px; }
+    #tools .what { display: none; }
+    .row input[type=range] { height: 28px; }
+    #info { display: none; }
+    #caption { bottom: 64px; font-size: 15px; max-width: 94vw; }
+  }
+  body.clean .panel, body.clean #views, body.clean #info, body.clean #tools, body.clean #tabs { display: none; }
   body.clean #view { left: 0; right: 0; }
 </style>
 <script type="importmap">{ "imports": { "three": "/vendor/three/build/three.module.js", "three/addons/": "/vendor/three/examples/jsm/" } }</script>
@@ -48,11 +88,25 @@
 <body>
 <div id="view"></div>
 <div id="views"></div>
+<div id="tools"></div>
+<nav id="tabs"><button data-t="left">부품·값</button><button data-t="right">검사·기록</button></nav>
 <div id="info"></div>
 <div id="caption"></div>
 <aside class="panel" id="left">
   <h1>MapSmith<small>장면</small></h1>
   <div class="desc" id="sceneName"></div>
+  <select id="mapSel" title="맵 열기" style="width:100%;margin:4px 0 2px"></select>
+  <section id="ask">
+    <h3>여기 없는 것 만들기</h3>
+    <div id="askLog"></div>
+    <textarea id="askText" rows="5" maxlength="4000" aria-label="만들고 싶은 것"></textarea>
+    <label class="opt"><input type="radio" name="askWhere" value="here" checked> 이 맵에 넣기</label>
+    <label class="opt"><input type="radio" name="askWhere" value="new"> 새 맵으로 만들기</label>
+    <div class="btns"><button id="askGo">만들기</button><button id="askStop" hidden>멈추기</button><button id="askRevert" hidden>부탁 전으로</button></div>
+    <div class="desc" id="askHint"></div>
+  </section>
+  <select id="styleSel" title="보이는 방식" style="width:100%;margin:4px 0 2px"></select>
+  <details id="lookBox"><summary>화면 효과 <span id="lookCount" class="k"></span></summary><div id="look"></div></details>
   <h2>부품</h2>
   <div id="parts"></div>
   <h2>에셋 (이 맵의 나무·바위·소품)</h2>

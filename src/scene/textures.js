@@ -12,6 +12,47 @@ function vnoise(x, y, cell, seed) {
 }
 const fbm = (x, y, cell, seed, oct = 4) => { let s = 0, a = 0.5, c = cell, t = 0; for (let o = 0; o < oct; o++) { s += a * vnoise(x, y, c, seed + o); t += a; a *= 0.5; c = Math.max(2, c / 2); } return s / t; };
 const clamp = (v) => Math.max(0, Math.min(255, v));
+// tileable cellular noise: distance to the nearest and second nearest feature point (cells of `cell` px)
+function worley(x, y, cell, seed) {
+  const p = N / cell, gx = x / cell, gy = y / cell, cx = Math.floor(gx), cy = Math.floor(gy);
+  let d1 = 9, d2 = 9;
+  for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+    const ix = cx + i, iy = cy + j, wx = ((ix % p) + p) % p, wy = ((iy % p) + p) % p;
+    const fx = ix + hash(wx, wy, seed), fy = iy + hash(wx, wy, seed + 101);
+    const d = Math.hypot(fx - gx, fy - gy);
+    if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d;
+  }
+  return [d1, d2];
+}
+// volcanic set (the 'volcanic' style): colours are near-neutral so the parts' vertex colours tint them
+const VOLCANIC = {
+  // cooled basalt: blocky plates split by dark cracks, fine grain, a few bright mineral flecks
+  basalt(x, y) {
+    // warp the cells so cracks wander instead of forming tidy paving stones; crack width varies
+    const wx = x + 46 * (fbm(x, y, 128, 34, 3) - 0.5), wy = y + 46 * (fbm(x, y, 128, 35, 3) - 0.5);
+    const [a, b] = worley(wx, wy, 64, 31), [a2, b2] = worley(wx, wy, 32, 36), g = fbm(x, y, 16, 32, 4), fine = vnoise(x, y, 2, 33);
+    const crack = Math.min(1, (b - a) * (4 + 6 * fbm(x, y, 64, 37, 2)), 0.35 + (b2 - a2) * 3);
+    const h = 0.25 + 0.55 * crack * (0.7 + 0.3 * g) + 0.2 * fine;
+    const t = 150 + 70 * g + 25 * fine;
+    const c = crack < 0.25 ? 0.35 + crack * 2 : 1;
+    return [h, [t * c, t * 0.94 * c, t * 0.9 * c]];
+  },
+  // ash ground: soft drifts, small pebbles and grit
+  ash(x, y) {
+    const drift = fbm(x, y, 96, 41, 3), grit = vnoise(x, y, 2, 42), [p1] = worley(x, y, 18, 43), peb = Math.max(0, 1 - p1 * 2.6);
+    const h = 0.35 * drift + 0.25 * grit + 0.5 * peb;
+    const t = 175 + 50 * drift + 30 * grit - 55 * peb * (0.5 + 0.5 * hash(Math.floor(x / 18), Math.floor(y / 18), 44));
+    return [h, [t, t * 0.95, t * 0.9]];
+  },
+  // scoria: porous, holes and bubbly bumps (inner slope)
+  scoria(x, y) {
+    const [a] = worley(x, y, 22, 51), [b] = worley(x, y, 9, 52), g = fbm(x, y, 32, 53, 3);
+    const hole = Math.max(0, 0.35 - a) * 2.8 + Math.max(0, 0.3 - b) * 1.6;
+    const h = 0.7 - hole * 0.6 + 0.3 * g;
+    const t = 165 + 60 * g - 110 * Math.min(1, hole);
+    return [h, [t, t * 0.9, t * 0.85]];
+  },
+};
 
 // height + colour per pixel for each kind (h 0..1, rgb 0..255)
 const KINDS = {
@@ -83,7 +124,7 @@ function leafCard() {
 // raw pixels: { w, h, rgba (Uint8ClampedArray, sRGB), height (Float32Array 0..1), alpha: bool }
 export function genPixels(kind) {
   if (kind === 'leafCard') { const { col, hgt } = leafCard(); return { w: N, h: N, rgba: col, height: hgt, alpha: true }; }
-  const f = KINDS[kind];
+  const f = KINDS[kind] || VOLCANIC[kind];
   if (!f) return null;
   const hgt = new Float32Array(N * N), col = new Uint8ClampedArray(N * N * 4);
   for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const [h, c] = f(x, y); const i = y * N + x; hgt[i] = h; col[i * 4] = clamp(c[0]); col[i * 4 + 1] = clamp(c[1]); col[i * 4 + 2] = clamp(c[2]); col[i * 4 + 3] = 255; }
@@ -109,4 +150,4 @@ export function makeTexture(THREE, kind, { normalStrength = 2 } = {}) {
   cache.set(key, out);
   return out;
 }
-export const TEXTURE_KINDS = [...Object.keys(KINDS), 'leafCard'];
+export const TEXTURE_KINDS = [...Object.keys(KINDS), ...Object.keys(VOLCANIC), 'leafCard'];

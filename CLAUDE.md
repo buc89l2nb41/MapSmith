@@ -9,6 +9,7 @@
 - MakerHub 에이전트 창 녹화(M7): MakerHub `npm start`(8770) + MapSmith 플러그인 붙인 뒤 `node tools/m7-makerhub.mjs --engine cursor` → `media/m7/` (무료 MapSmith 카드만 승인)
 - 컨셉 그림(비교 기준): `node tools/concept.mjs caldera hero play edge`
 - 베이크: `node tools/bake.mjs [scenes/caldera.scene.json]` → `exports/<이름>/bake/` · 전/후 비교 그림: `node tools/bake-compare.mjs` (자기 서버 5196) · 구운 파일 보기: http://127.0.0.1:5190/bakeview?dir=exports/caldera/bake
+- 이미 구운 맵에 화면 효과만 다시 넣기: `node tools/bake.mjs scenes/<이름>.scene.json <맵 폴더> --look` (맵 모양·콜리전은 그대로)
 - 들판 에디터(첫 판): http://127.0.0.1:5190/
 - 에디터: `npm start` → http://127.0.0.1:5190/ (`node server/server.mjs --port 5191`로 다른 포트)
 - MCP 서버(에이전트용): `npm run mcp` (stdio). `.mcp.json`에 등록돼 있습니다. 에디터 서버가 켜져 있어야 합니다.
@@ -36,6 +37,14 @@
 - core에서 `Math.random()`, `Date.now()`, 삼각함수를 쓰지 않습니다(삼각함수는 소품 메시와 화면 쪽만). 난수는 `rng.js`의 시드 스트림이나 `hash32`만 씁니다.
 - 같은 시드·설정이면 같은 해시여야 합니다. 바꾼 뒤 `npm test`와 `node tools/media.mjs bench`(브라우저=Node 해시)를 돌립니다.
 - 설정 형식을 바꾸면 `src/core/spec.js`의 `FORMAT_VERSION`을 올리고 DESIGN.md를 고칩니다.
+
+## 사람이 손으로 고칠 때 (M11)
+- 에디터(`/scene`)에서 사람이 부품·나무·바위를 끌어 옮기고 지웁니다. 고친 것은 부품의 `edits`(오브젝트 하나)와 `at`·`yaw`(부품 전체)에 남습니다. `scene_get`으로 보고 덮어쓰지 않습니다. 에이전트가 오브젝트 하나를 고칠 때는 `{op:"object", id, k, pos?, yaw?, s?, del?, reset?}`.
+- MakerHub: 사람이 "손으로 고칠래"라고 하면 `scene_edit {file}` → edit.txt의 주소를 그대로 보여 줍니다. 서버가 꺼져 있으면 edit.txt의 명령을 `terminal_run`으로(승인 뒤) 켜고 다시 부릅니다. 사람이 [저장]한 뒤에는 edit.txt의 "고칠 파일"을 다음 도구의 `file`로 넘깁니다.
+- 시험: `node tools/m11-hand.mjs`(자기 서버 5202, PC·휴대폰 화면) → `media/m11/`
+
+## 여기 없는 것 만들기
+- `/scene` 왼쪽 위 칸에서 사람이 글로 부탁하면 `server/ask.mjs`가 이 PC의 Claude를 불러 열린 장면을 고칩니다. 쓸 수 있는 파일은 `parts/gen/ask_*.js`, `assets/gen/ask_*.js`뿐입니다. 이 권한을 넓히지 않습니다.
 
 ## MakerHub 에이전트 창
 MakerHub에 MapSmith 플러그인이 붙어 있으면 `plugin_list` → `plugin_call`로 `scene_render`·`scene_check`·`scene_patch`·`scene_bake`를 씁니다(Claude Code·Cursor 둘 다). `scene_patch`는 결과 폴더에 새 장면 파일을 쓰므로, 다음 호출은 그 파일 경로(`outputs/makerhub/...`)를 `file`로 넘깁니다.

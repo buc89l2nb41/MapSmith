@@ -4,7 +4,7 @@
 import { buildScene } from '../scene/scene.js';
 import { buildAsset } from '../scene/assets/registry.js';
 import { makeIndex } from '../scene/checks.js';
-import { STYLES, hexToRgb, styleOf } from '../scene/style.js';
+import { STYLES, hexToRgb, styleOf, bakeColor, isGlow } from '../scene/style.js';
 import { weld, cluster, soup, soupCol, bounds } from './mesh.js';
 
 const now = () => (globalThis.performance ? performance.now() : 0);
@@ -18,7 +18,7 @@ export function makePalette(style, mats) {
   const uv = {};
   keys.forEach((k, i) => {
     const cx = i % cols, cy = Math.floor(i / cols);
-    const rgb = k === 'white' ? [1, 1, 1] : hexToRgb((style.materials[k] || style.materials.rock).color);
+    const rgb = k === 'white' ? [1, 1, 1] : hexToRgb(bakeColor(style.materials[k] || style.materials.rock));
     for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const o = ((cy * S + y) * w + cx * S + x) * 4; px[o] = Math.round(rgb[0] * 255); px[o + 1] = Math.round(rgb[1] * 255); px[o + 2] = Math.round(rgb[2] * 255); px[o + 3] = 255; }
     uv[k] = [(cx * S + S / 2) / w, (cy * S + S / 2) / h];
   });
@@ -80,7 +80,7 @@ export function bakeScene(input, profile, opts = {}) {
   const built = buildScene(input);
   const { scene, pieces, markers, instances } = built;
   const style = styleOf(scene);
-  const glowSet = new Set(Object.entries(style.materials).filter(([, m]) => m.kind === 'glow').map(([k]) => k));
+  const glowSet = new Set(Object.entries(style.materials).filter(([, m]) => isGlow(m)).map(([k]) => k));
   const scatterIds = new Set([...scene.parts.filter((p) => p.part === 'scatter').map((p) => p.id), ...instances.map((i) => i.partId)]); // parts whose pieces are instanced
 
   // before: what the editor draws (each piece is a mesh; outlined pieces add an ink hull mesh)
