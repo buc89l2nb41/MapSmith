@@ -125,6 +125,7 @@ export function registerPart(mod, { source = 'user', styleKey = 'toon-warm' } = 
     if (!/^[a-zA-Z][a-zA-Z0-9]{1,31}$/.test(g.name || '')) errs.push('name은 영문으로 시작하는 2~32자 (영문·숫자)');
     if (typeof g.build !== 'function') errs.push('build(p, ctx, kit) 함수가 필요합니다.');
     if (PARTS[g.name] && !PARTS[g.name].source) errs.push(`기본 부품 이름과 겹칩니다: ${g.name}`);
+    else if (PARTS[g.name] && PARTS[g.name].source !== source) errs.push(`다른 파일(${PARTS[g.name].source})이 쓰는 이름입니다: ${g.name}`);
   }
   if (errs.length) return { ok: false, errors: errs };
   const { params, errs: pe } = normParams(g.params);

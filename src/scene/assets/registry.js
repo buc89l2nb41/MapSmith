@@ -23,11 +23,12 @@ export function clampAssetParams(gen, params = {}) {
 }
 
 // One variant of an asset. seed picks the variant; same (gen, params, seed) -> same mesh.
+// like: a copied generator keeps the random shapes of the one it was copied from.
 export function buildAsset(genName, params, seed = 1) {
   const gen = GENERATORS.get(genName);
   if (!gen) throw new Error(`없는 생성기입니다: ${genName}`);
   const p = clampAssetParams(gen, params);
-  const rng = makeRng(stageSeed(seed >>> 0, genName));
+  const rng = makeRng(stageSeed(seed >>> 0, gen.like || genName));
   const out = gen.build(p, rng, KIT);
   const parts = (out?.parts || []).map((q) => ({ mat: String(q.mat), pos: Float32Array.from(q.pos), ...(q.uv && q.uv.length === (q.pos.length / 3) * 2 ? { uv: Float32Array.from(q.uv) } : {}) }));
   let tris = 0, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity], finite = true;
@@ -98,6 +99,7 @@ export function registerGenerator(mod, { source = 'user', styleKey = 'toon-warm'
     if (typeof g.build !== 'function') errs.push('build(p, rng, kit) 함수가 필요합니다.');
     for (const [k, sp] of Object.entries(g.params || {})) if (![sp.min, sp.max, sp.step, sp.default].every(Number.isFinite) || sp.min > sp.max) errs.push(`params.${k}: min, max, step, default 숫자가 필요합니다.`);
     if (GENERATORS.get(g.name)?.source === 'builtin') errs.push(`기본 생성기 이름과 겹칩니다: ${g.name}`);
+    else if (GENERATORS.has(g.name) && GENERATORS.get(g.name).source !== source) errs.push(`다른 파일(${GENERATORS.get(g.name).source})이 쓰는 이름입니다: ${g.name}`);
   }
   if (errs.length) return { ok: false, errors: errs };
   const prev = GENERATORS.get(g.name);

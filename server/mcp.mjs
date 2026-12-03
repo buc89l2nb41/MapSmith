@@ -193,6 +193,7 @@ server.registerTool('scene_patch', {
 }, wrap(async ({ ops, render, select }) => {
   const r = await api('/api/scene/patch', { ops, select });
   const head = [
+    r.copiedFrom ? `${r.copiedFrom}는 기본 맵이라 그대로 두고, 복사본 ${r.map}에 고쳤습니다. 이제 ${r.map}이 열려 있습니다.` : '',
     r.changes.length ? `바뀐 것:${NL}${r.changes.map((c) => `- ${c}`).join(NL)}` : '바뀐 것 없음',
     r.errors.length ? `문제:${NL}${r.errors.map((c) => `- ${c}`).join(NL)}` : '',
     r.warnings.length ? `장면 경고:${NL}${r.warnings.map((c) => `- ${c}`).join(NL)}` : '',
@@ -275,7 +276,7 @@ server.registerTool('scene_bake', {
 }));
 
 server.registerTool('scene_save', {
-  description: '지금 장면을 scenes/<이름>.scene.json으로 저장합니다.',
+  description: '지금 장면을 scenes/<이름>.scene.json으로 저장합니다. 맵은 고칠 때마다 저절로 저장되므로, 다른 폴더의 장면 파일을 열었을 때만 필요합니다.',
   inputSchema: {},
 }, wrap(async () => text(await api('/api/scene/save', {}))));
 

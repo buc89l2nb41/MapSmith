@@ -1,13 +1,17 @@
-// Calls the scene MCP tools through a real stdio client. Needs the editor server (npm start).
+// Calls the scene MCP tools through a real stdio client. Starts its own server on 5204 and saves nothing, so the person's maps stay as they are.
 //   node tools/mcp-scene-smoke.mjs [outDir]   (renders are saved as JPEG in outDir)
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 const out = process.argv[2] || 'media/m2/smoke';
 fs.mkdirSync(out, { recursive: true });
+const env = { ...process.env, MAPSMITH_AGENT_FILES: '0', MAPSMITH_PORT: '5204', MAPSMITH_URL: 'http://127.0.0.1:5204' };
+const srv = spawn(process.execPath, ['server/server.mjs', '--port', '5204'], { stdio: ['ignore', 'pipe', 'inherit'], env });
+await new Promise((r) => srv.stdout.on('data', (d) => String(d).includes('http') && r()));
 const c = new Client({ name: 'scene-smoke', version: '1' });
-await c.connect(new StdioClientTransport({ command: process.execPath, args: ['server/mcp.mjs'], env: { ...process.env }, stderr: 'inherit' }));
+await c.connect(new StdioClientTransport({ command: process.execPath, args: ['server/mcp.mjs'], env, stderr: 'inherit' }));
 let n = 0;
 const call = async (name, args = {}) => {
   const t0 = performance.now();
@@ -32,3 +36,4 @@ await call('scene_render', { views: ['hero', 'edge'] });
 await call('scene_undo');
 await call('scene_get');
 await c.close();
+srv.kill();

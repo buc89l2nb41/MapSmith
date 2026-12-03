@@ -10,7 +10,7 @@ import { PRESETS } from '../src/core/spec.js';
 
 const what = process.argv[2] || 'all';
 const PORT = Number(process.env.MAPSMITH_PORT || 5191);
-const URL0 = `http://127.0.0.1:${PORT}/`;
+const URL0 = `http://127.0.0.1:${PORT}/field`;
 const OUT = 'media';
 fs.mkdirSync(OUT, { recursive: true });
 const exe = [process.env.MAPSMITH_CHROME, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'].find((p) => p && fs.existsSync(p));

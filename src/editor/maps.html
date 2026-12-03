@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>내 맵 · MapSmith</title>
+<style>
+  :root { --bg: #14100f; --panel: #1c1615; --line: #3a2c28; --text: #f0e6de; --dim: #a8968c; --acc: #ffcf5a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Segoe UI", "Malgun Gothic", sans-serif; }
+  main { max-width: 1180px; margin: 0 auto; padding: 28px 20px 90px; }
+  h1 { font-size: 24px; margin: 0 0 18px; } h2 { font-size: 17px; margin: 32px 0 12px; }
+  form { display: flex; gap: 10px; align-items: stretch; }
+  textarea { flex: 1; min-width: 0; resize: vertical; background: #120e0d; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font: inherit; }
+  button { background: #2a201c; color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 7px 11px; cursor: pointer; font: inherit; font-size: 13px; }
+  button:hover { background: #3a2c24; } button:disabled { opacity: 0.5; cursor: default; }
+  #go { background: #5a3a1c; border-color: #a06a30; font-size: 15px; padding: 0 22px; }
+  .dim { color: var(--dim); font-size: 13px; margin: 6px 0 14px; min-height: 20px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
+  .card:hover { border-color: #a06a30; }
+  .card a { color: inherit; text-decoration: none; display: block; flex: 1; }
+  .pic { aspect-ratio: 16 / 9; background: #0c0908 center / cover; display: grid; place-items: center; color: var(--dim); font-size: 13px; }
+  .name { padding: 10px 12px 2px; font-weight: 600; overflow-wrap: anywhere; } .when { padding: 0 12px; color: var(--dim); font-size: 12px; }
+  .acts { display: flex; gap: 6px; padding: 10px 12px 12px; }
+  #undo { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #2e231e; border: 1px solid #a06a30; border-radius: 10px; padding: 10px 14px; display: flex; gap: 12px; align-items: center; max-width: 94vw; }
+  #undo[hidden] { display: none; }
+  @media (max-width: 600px) { form { flex-direction: column; } #go { padding: 10px; } button { padding: 9px 12px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>내 맵</h1>
+  <form id="new">
+    <textarea id="text" rows="2" maxlength="4000" aria-label="만들고 싶은 맵" placeholder="어떤 맵을 만들까요? 예: 4명이 서로 밀어내는 얼어붙은 호수 맵"></textarea>
+    <button id="go">새 맵 만들기</button>
+  </form>
+  <p class="dim" id="msg" role="status"></p>
+  <div class="grid" id="mine"></div>
+  <h2>기본 맵</h2>
+  <div class="grid" id="examples"></div>
+</main>
+<div id="undo" hidden><span></span><button>되살리기</button></div>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const when = (ms) => new Date(ms).toLocaleString('ko-KR', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const post = (p, b) => fetch(p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }).then((r) => r.json()).catch(() => ({ error: 'MapSmith 서버에 연결하지 못했습니다.' }));
+let maps = [];
+
+const card = (m, busy) => `<div class="card" data-name="${m.name}">
+  <a href="/map/${m.name}"><div class="pic" style="background-image:url('/api/maps/picture/${m.name}?t=${m.saved}')"></div>
+  <div class="name">${esc(m.title)}</div><div class="when">${busy === m.name ? '만드는 중' : m.example ? '고치면 내 맵에 복사본이 생깁니다' : `${when(m.saved)} 저장`}</div></a>
+  <div class="acts">${m.example ? '' : '<button data-a="rename">이름 바꾸기</button>'}<button data-a="copy">복사</button>${m.example ? '' : '<button data-a="delete">지우기</button>'}</div></div>`;
+async function load() {
+  const r = await fetch('/api/maps').then((x) => x.json()).catch(() => null);
+  if (!r) { $('msg').textContent = 'MapSmith 서버에 연결하지 못했습니다.'; return; }
+  maps = r.maps;
+  const mine = maps.filter((m) => !m.example);
+  $('mine').innerHTML = mine.map((m) => card(m, r.busy)).join('') || '<p class="dim">아직 만든 맵이 없습니다.</p>';
+  $('examples').innerHTML = maps.filter((m) => m.example).map((m) => card(m)).join('');
+  $('go').disabled = !!r.busy || !r.canAsk;
+  $('msg').textContent = r.busy ? '지금 맵을 만드는 중입니다. 끝나면 새 맵을 부탁할 수 있습니다.' : r.canAsk ? '이 PC에 로그인된 Claude가 만들고, Claude 사용량을 씁니다.' : '이 PC에서 Claude를 찾지 못했습니다. Claude 앱을 설치하고 로그인해 주세요.';
+  clearTimeout(load.t);
+  if (r.busy) load.t = setTimeout(load, 5000);
+}
+document.addEventListener('click', async (e) => {
+  const a = e.target.dataset?.a, name = e.target.closest('.card')?.dataset.name, m = maps.find((x) => x.name === name);
+  if (!a || !m) return;
+  let title;
+  if (a === 'rename') { title = prompt('맵 이름', m.title); if (!title?.trim()) return; }
+  e.target.disabled = true;
+  const r = await post(`/api/maps/${a}`, { name, title });
+  await load();
+  if (r.error) $('msg').textContent = r.error;
+  else if (a === 'delete') {
+    $('undo').querySelector('span').textContent = `"${m.title}" 맵을 지웠습니다.`;
+    $('undo').querySelector('button').onclick = async () => { const b = await post('/api/maps/restore', { name }); $('undo').hidden = true; await load(); if (b.error) $('msg').textContent = b.error; };
+    $('undo').hidden = false;
+  }
+});
+$('new').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const text = $('text').value.trim();
+  if (!text) { $('msg').textContent = '어떤 맵을 만들지 적어 주세요.'; $('text').focus(); return; }
+  $('go').disabled = true;
+  const r = await post('/api/ask', { text, newMap: true });
+  if (r.map) location.href = `/map/${r.map}`;
+  else { $('go').disabled = false; $('msg').textContent = r.error; }
+});
+addEventListener('pageshow', load); // also when coming back with the browser's back button
+</script>
+</body>
+</html>

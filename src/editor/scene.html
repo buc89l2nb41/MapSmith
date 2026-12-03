@@ -12,7 +12,7 @@
   .panel { position: fixed; top: 0; bottom: 0; background: var(--panel); overflow-y: auto; padding: 12px 14px; }
   #left { left: 0; width: 280px; border-right: 1px solid var(--line); }
   #right { right: 0; width: 300px; border-left: 1px solid var(--line); }
-  h1 { font-size: 18px; margin: 0; } h1 small { color: var(--dim); font-size: 11px; font-weight: normal; margin-left: 6px; }
+  h1 { font-size: 16px; line-height: 1.35; margin: 0; overflow-wrap: anywhere; }
   h2 { font-size: 11px; letter-spacing: 1px; color: var(--dim); margin: 14px 0 6px; text-transform: uppercase; }
   .part { display: flex; justify-content: space-between; gap: 6px; padding: 5px 8px; border-radius: 6px; cursor: pointer; }
   .part:hover { background: #2a201c; } .part.sel { background: var(--sel); outline: 1px solid #6a4a2a; }
@@ -43,7 +43,8 @@
   #tools { position: fixed; top: 62px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; align-items: center; background: #0c0908cc; border: 1px solid var(--line); border-radius: 10px; padding: 5px 8px; }
   #tools .what { color: var(--acc); font-size: 12px; margin-left: 4px; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .btns { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
-  #mapSel, #styleSel { background: #120e0d; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; font: inherit; }
+  #home { display: inline-block; color: var(--acc); text-decoration: none; padding: 2px 0 6px; } #home:hover { text-decoration: underline; }
+  #styleSel { background: #120e0d; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; font: inherit; }
   #ask { border: 1px solid #6a4a2a; border-radius: 8px; padding: 8px 10px; margin: 8px 0; background: #241b18; }
   #ask h3 { font-size: 13px; margin: 0 0 6px; color: var(--acc); }
   #ask textarea { width: 100%; resize: vertical; background: #120e0d; color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: inherit; }
@@ -93,9 +94,8 @@
 <div id="info"></div>
 <div id="caption"></div>
 <aside class="panel" id="left">
-  <h1>MapSmith<small>장면</small></h1>
-  <div class="desc" id="sceneName"></div>
-  <select id="mapSel" title="맵 열기" style="width:100%;margin:4px 0 2px"></select>
+  <a id="home" href="/">← 내 맵</a>
+  <h1 id="sceneName"></h1>
   <section id="ask">
     <h3>여기 없는 것 만들기</h3>
     <div id="askLog"></div>
@@ -124,8 +124,8 @@
   <div id="stats"></div>
   <h2>결정 기록</h2>
   <div id="notes"></div>
-  <h2>저장</h2>
-  <button id="save">scenes/ 에 저장</button>
+  <h2 id="saveTitle" hidden>저장</h2>
+  <button id="save" hidden></button>
   <div id="msg"></div>
 </aside>
 <script type="module" src="/src/editor/scene.js"></script>

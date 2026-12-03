@@ -74,7 +74,6 @@ function scheduleChecks() {
 
 function renderLists() {
   const st = S.built.stats;
-  $('sceneName').textContent = `${S.scene.name} · 시드 ${S.scene.seed}`;
   const ss = $('styleSel');
   if (ss && ss.value !== S.scene.style) { if (!ss.options.length) ss.innerHTML = Object.entries(STYLES).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join(''); ss.value = S.scene.style; }
   $('parts').innerHTML = S.scene.parts.map((p) => `<div class="part ${p.id === S.selected ? 'sel' : ''} ${p.hidden ? 'hidden' : ''}" data-id="${p.id}"><span>${p.id}</span><span class="k">${PARTS[p.part]?.label || p.part} · ${(st.perPart[p.id]?.tris || 0).toLocaleString()}△</span></div>`).join('');
@@ -396,7 +395,6 @@ function renderAsk(a) {
   if (a.running) renderAsk.t = setInterval(() => { if ($('askSec')) $('askSec').textContent = mins(); }, 1000);
   $('askText').placeholder = a.messages.length ? '이어서 말하기: 더 크게, 색을 파랗게…' : '예: 가운데에 부서진 배를 놓아줘\n예: 4명이 서로 밀어내는 얼어붙은 호수 맵';
   $('askGo').disabled = a.running || !a.available;
-  $('mapSel').disabled = a.running;
   $('askStop').hidden = !a.running;
   $('askRevert').hidden = !a.canRevert;
   $('askHint').textContent = a.available ? '이 PC에 로그인된 Claude가 만들고, Claude 사용량을 씁니다.' : '이 PC에서 Claude를 찾지 못했습니다. Claude 데스크톱 앱이나 Claude Code를 설치하고 로그인해 주세요.';
@@ -420,26 +418,21 @@ $('askText').addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ct
 $('askStop').onclick = () => askPost('/stop');
 $('askRevert').onclick = () => askPost('/revert');
 
-// map picker: the files in scenes/
-async function loadMaps() {
-  const r = await fetch('/api/scenes').then((x) => x.json()).catch(() => null);
-  if (!r) return;
-  const open = S.scene.name, list = r.scenes.some((m) => m.name === open) ? r.scenes : [...r.scenes, { name: open, title: S.scene.title || open, file: '' }];
-  $('mapSel').innerHTML = list.map((m) => `<option value="${esc(m.file)}" ${m.name === open ? 'selected' : ''}>맵: ${esc(m.title)}</option>`).join('');
+// every map has its own address and saves itself; only a scene file from another folder has a save button
+async function showFile(r) {
+  r ||= await fetch('/api/scene').then((x) => x.json()).catch(() => null);
+  if (!r?.file || CLEAN) return;
+  S.file = r.file;
+  $('save').hidden = $('saveTitle').hidden = r.auto;
+  $('save').textContent = `저장 (${r.file})`;
+  $('sceneName').textContent = S.scene.title || S.scene.name;
+  document.title = `${S.scene.title || S.scene.name} · MapSmith`;
+  if (r.auto) history.replaceState(null, '', `/map/${S.scene.name}`);
 }
-$('mapSel').addEventListener('change', async (e) => {
-  if (!e.target.value) return;
-  const r = await fetch('/api/scene/open', { method: 'POST', body: JSON.stringify({ file: e.target.value }) }).then((x) => x.json()).catch(() => ({ error: '맵을 열지 못했습니다.' }));
-  $('msg').textContent = r.error || '맵을 열었습니다. [되돌리기]를 누르면 이전 맵으로 돌아갑니다.';
-  if (r.error) loadMaps();
-});
 // another map is open now: its own camera, file name and address
 async function mapChanged() {
   setView(Object.keys(S.scene.views)[0]);
-  const u = new URL(location.href); u.searchParams.delete('file'); history.replaceState(null, '', u);
-  const r = await fetch('/api/scene').then((x) => x.json()).catch(() => null);
-  if (r?.file) { S.file = r.file; $('save').textContent = `저장 (${r.file})`; }
-  loadMaps();
+  showFile();
   fetch('/api/ask').then((x) => x.json()).then(renderAsk).catch(() => {});
 }
 
@@ -449,19 +442,21 @@ const briefSoon = () => { clearTimeout(briefTimer); briefTimer = setTimeout(() =
 const CLEAN = new URLSearchParams(location.search).has('clean');
 function listen() {
   const es = new EventSource('/api/events');
-  es.onmessage = (e) => {
-    const ev = JSON.parse(e.data);
+  let turn = Promise.resolve(); // one after another: new shapes must be loaded before the scene that uses them
+  es.onmessage = (e) => { const ev = JSON.parse(e.data); turn = turn.then(() => heard(ev)).catch((err) => console.warn(err)); };
+  async function heard(ev) {
     if (ev.type === 'scene' && ev.source !== 'editor') {
       const other = ev.scene.name !== S.scene.name;
       S.scene = normalizeScene(ev.scene); if (ev.select) S.selected = ev.select; rebuild(); renderViews();
       if (other && !CLEAN) mapChanged();
     }
-    if (ev.type === 'ask') { renderAsk(ev.state); if (!ev.state.running) loadMaps(); }
+    if (ev.type === 'ask') renderAsk(ev.state);
+    if (ev.type === 'map-name' && ev.from === S.scene.name) { S.scene.name = ev.to; S.scene.title = ev.title; if (ev.from !== ev.to) $('msg').textContent = '기본 맵은 그대로 두고, 내 맵에 복사본을 만들었습니다.'; showFile(); }
     if (ev.type === 'scene-view' && ev.view) setView(ev.view);
     if (ev.type === 'scene-select') select(ev.id, false);
-    if (ev.type === 'generators') loadUserGens().then(() => rebuild());
+    if (ev.type === 'generators') { await loadUserGens(); rebuild(); }
     if (ev.type === 'brief' || ev.type === 'scene') briefSoon();
-  };
+  }
 }
 
 // handle for scripts and tests
@@ -503,21 +498,21 @@ async function loadUserGens() {
     } catch (e) { console.warn('generator', f, e); }
   }
 }
-await loadUserGens();
 layout();
 const q = new URLSearchParams(location.search);
-let r0 = q.get('file')
-  ? await fetch('/api/scene/open', { method: 'POST', body: JSON.stringify({ file: q.get('file') }) }).then((r) => r.json()).catch(() => null)
+const mapName = /^\/map\/([\w-]+)$/.exec(location.pathname)?.[1], openFile = mapName ? `scenes/${mapName}.scene.json` : q.get('file');
+let r0 = openFile
+  ? await fetch('/api/scene/open', { method: 'POST', body: JSON.stringify({ file: openFile }) }).then((r) => r.json()).catch(() => null)
   : await fetch('/api/scene').then((r) => r.json()).catch(() => null);
 if (r0?.error) { $('msg').textContent = r0.error; r0 = await fetch('/api/scene').then((r) => r.json()).catch(() => null); } // e.g. busy making something: show the open map
-if (r0?.file) { S.file = r0.file; $('save').textContent = `저장 (${r0.file})`; }
+await loadUserGens();
 S.scene = normalizeScene(r0?.scene || { name: 'empty', parts: [] });
 renderViews();
 rebuild();
 setView(q.get('view') || Object.keys(S.scene.views)[0]);
 if (q.get('select')) select(q.get('select'));
 listen();
-loadMaps();
+showFile(r0);
 fetch('/api/ask').then((r) => r.json()).then(renderAsk).catch(() => {});
 briefSoon();
 loop();

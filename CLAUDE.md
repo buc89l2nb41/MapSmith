@@ -3,15 +3,15 @@
 브리프는 `PROMPT.md`, 구조는 `docs/DESIGN.md`, 진행 기록은 `docs/PROGRESS.md`에 있습니다.
 
 ## 실행
-- 장면 에디터(새 방향, M1~): `npm start` 후 http://127.0.0.1:5190/scene — 장면 파일 `scenes/*.scene.json`, 부품 `src/scene/parts.js`, 작업 목록 `docs/PLAN.md`
+- 내 맵: `npm start` 후 http://127.0.0.1:5190/ — 맵마다 주소가 있습니다(`/map/<이름>`). `/scene`은 지금 열린 맵을 보여 줍니다(도구용). 장면 파일 `scenes/*.scene.json`, 부품 `src/scene/parts.js`, 작업 목록 `docs/PLAN.md`
 - 장면 렌더: `node tools/scene-render.mjs scenes/caldera.scene.json media/m1 [hero play edge top]` (자기 서버를 5192에 켬)
-- 장면 MCP 시험: `node tools/mcp-scene-smoke.mjs` (에디터 서버 필요) · 대화 재연 녹화: `node tools/m2-replay.mjs` (자기 서버 5193)
+- 장면 MCP 시험: `node tools/mcp-scene-smoke.mjs` (자기 서버 5204, 저장하지 않음) · 내 맵 시험: `node tools/m12-maps.mjs` (임시 복사본, 5203) → `media/m12/` · 대화 재연 녹화: `node tools/m2-replay.mjs` (자기 서버 5193)
 - MakerHub 에이전트 창 녹화(M7): MakerHub `npm start`(8770) + MapSmith 플러그인 붙인 뒤 `node tools/m7-makerhub.mjs --engine cursor` → `media/m7/` (무료 MapSmith 카드만 승인)
 - 컨셉 그림(비교 기준): `node tools/concept.mjs caldera hero play edge`
 - 베이크: `node tools/bake.mjs [scenes/caldera.scene.json]` → `exports/<이름>/bake/` · 전/후 비교 그림: `node tools/bake-compare.mjs` (자기 서버 5196) · 구운 파일 보기: http://127.0.0.1:5190/bakeview?dir=exports/caldera/bake
 - 이미 구운 맵에 화면 효과만 다시 넣기: `node tools/bake.mjs scenes/<이름>.scene.json <맵 폴더> --look` (맵 모양·콜리전은 그대로)
-- 들판 에디터(첫 판): http://127.0.0.1:5190/
-- 에디터: `npm start` → http://127.0.0.1:5190/ (`node server/server.mjs --port 5191`로 다른 포트)
+- 들판 에디터(첫 판): http://127.0.0.1:5190/field
+- 다른 포트로 켜기: `node server/server.mjs --port 5191`
 - MCP 서버(에이전트용): `npm run mcp` (stdio). `.mcp.json`에 등록돼 있습니다. 에디터 서버가 켜져 있어야 합니다.
 - MakerHub 플러그인: `npm run makerhub` (`makerhub/server.ts`, stdio, 포트 없음). 설명 파일 `makerhub-plugin.json`. `makerhub/hub.ts`는 MakerHub 시작 틀 그대로라 고치지 않습니다.
   약속 검사: `node ../MakerHub/scripts/check-plugin.mjs . --skip-paid-refusal` (먼저 `node tools/export.mjs field`로 `exports/field`를 만들어 둡니다)
@@ -43,8 +43,13 @@
 - MakerHub: 사람이 "손으로 고칠래"라고 하면 `scene_edit {file}` → edit.txt의 주소를 그대로 보여 줍니다. 서버가 꺼져 있으면 edit.txt의 명령을 `terminal_run`으로(승인 뒤) 켜고 다시 부릅니다. 사람이 [저장]한 뒤에는 edit.txt의 "고칠 파일"을 다음 도구의 `file`로 넘깁니다.
 - 시험: `node tools/m11-hand.mjs`(자기 서버 5202, PC·휴대폰 화면) → `media/m11/`
 
+## 내 맵
+- 맵은 고칠 때마다 `scenes/<이름>.scene.json`에 저절로 저장됩니다. `scene_patch`도 열린 맵 파일을 바로 바꿉니다. 잘못 고쳤으면 `scene_undo`.
+- 기본 맵(칼데라)은 원본으로 둡니다. 고치면 내 맵에 복사본(`my_map_<번호>`)이 생기고, 그 뒤로는 복사본이 열려 있습니다. 게임에 다시 넣을 때는 어느 맵 파일인지 확인합니다.
+- 다른 맵의 `ask_` 모양을 쓰지 않습니다. 맵을 복사하면 모양 파일도 복사됩니다.
+
 ## 여기 없는 것 만들기
-- `/scene` 왼쪽 위 칸에서 사람이 글로 부탁하면 `server/ask.mjs`가 이 PC의 Claude를 불러 열린 장면을 고칩니다. 쓸 수 있는 파일은 `parts/gen/ask_*.js`, `assets/gen/ask_*.js`뿐입니다. 이 권한을 넓히지 않습니다.
+- `/map/<이름>` 왼쪽 위 칸에서 사람이 글로 부탁하면 `server/ask.mjs`가 이 PC의 Claude를 불러 열린 장면을 고칩니다. 쓸 수 있는 파일은 그 맵의 `parts/gen/ask_<맵>_*.js`, `assets/gen/ask_<맵>_*.js`뿐입니다. 이 권한을 넓히지 않습니다.
 
 ## MakerHub 에이전트 창
 MakerHub에 MapSmith 플러그인이 붙어 있으면 `plugin_list` → `plugin_call`로 `scene_render`·`scene_check`·`scene_patch`·`scene_bake`를 씁니다(Claude Code·Cursor 둘 다). `scene_patch`는 결과 폴더에 새 장면 파일을 쓰므로, 다음 호출은 그 파일 경로(`outputs/makerhub/...`)를 `file`로 넘깁니다.
@@ -72,7 +77,7 @@ MakerHub에 MapSmith 플러그인이 붙어 있으면 `plugin_list` → `plugin_
 3-1. 지금 부품으로 만들 수 없는 지형·구조물은 `parts/gen/<이름>.js`에 부품 생성기를 쓰고 `part_reload`로 검사·등록합니다(규칙은 `part_reload` 설명과 docs/DESIGN.md "에이전트가 쓰는 부품", 예: `parts/gen/steppingStones.js`). 거절되면 이유를 고쳐 다시 올립니다. 시험: `node tools/m10-parts.mjs`(자기 서버 5200) → `media/m10/`
 3. 나무·바위·소품 모양은 `scene_assets`로 보고 `scene_patch`의 `{op:"asset", id, params}`로 바꾼 뒤 `asset_render`로 확인합니다. 없는 종류는 `assets/gen/<이름>.js`에 생성기를 쓰고(규칙은 `asset_reload` 설명과 docs/DESIGN.md "오브젝트·폴리지 생성기") `asset_reload`로 검사·등록합니다. 거절되면 이유를 고쳐 다시 올립니다.
 4. 마음에 안 들면 `scene_undo`. 가리킬 때는 `scene_select`. 맵 모양은 `scene_check`로 잽니다(`scene_patch` 결과에도 붙어 옴). 실패를 숫자 맞추기로 숨기지 않습니다.
-5. 정해지면 `scene_save`. 게임에 넣을 파일은 `scene_bake` (콜리전 판정이 실패면 이유를 사람에게 알립니다).
+5. 저장은 저절로 됩니다. 다른 이름으로 남길 때만 `scene_save`. 게임에 넣을 파일은 `scene_bake` (콜리전 판정이 실패면 이유를 사람에게 알립니다).
 
 ## 에이전트로 맵을 만들 때
 1. `map_presets`로 예시와 값의 범위를 봅니다. `map_set {preset}`으로 시작합니다.

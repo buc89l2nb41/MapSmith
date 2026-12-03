@@ -12,7 +12,7 @@ const PORT = 5193, OUT = 'media/m2';
 const NL = String.fromCharCode(10);
 fs.mkdirSync(OUT, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const srv = spawn(process.execPath, ['server/server.mjs', '--port', String(PORT)], { stdio: ['ignore', 'pipe', 'inherit'] });
+const srv = spawn(process.execPath, ['server/server.mjs', '--port', String(PORT)], { stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, MAPSMITH_AGENT_FILES: '0' } });
 await new Promise((ok) => srv.stdout.on('data', (d) => String(d).includes('http') && ok()));
 const scene0 = JSON.parse(fs.readFileSync('scenes/caldera.scene.json', 'utf8'));
 await fetch(`http://127.0.0.1:${PORT}/api/scene`, { method: 'POST', body: JSON.stringify({ scene: scene0, source: 'render' }) });

@@ -8,3 +8,6 @@ scenes/park.*
 scenes/my_map_*
 .claude/
 *.log
+scenes/trash/
+parts/gen/ask_*
+assets/gen/ask_*
