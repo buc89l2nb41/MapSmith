@@ -9,5 +9,7 @@ scenes/my_map_*
 .claude/
 *.log
 scenes/trash/
+scenes/.undo/
+scenes/.games.json
 parts/gen/ask_*
 assets/gen/ask_*

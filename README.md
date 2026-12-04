@@ -41,7 +41,7 @@ npm start
 
 필요한 것: Node 22.18 이상, 그림을 그릴 Chrome 또는 Edge, (언리얼 확인만) UE 5.4.
 
-http://127.0.0.1:5190/ 을 엽니다(내 맵). 맵을 누르면 장면 에디터가 열리고, 고친 것은 저절로 저장됩니다. 기본 맵은 원본이 남고 복사본을 고칩니다. Claude Code에서 이 폴더를 열면 `.mcp.json`의 `mapsmith` 서버가 붙습니다. 작업 순서는 [CLAUDE.md](CLAUDE.md)에 있습니다.
+http://127.0.0.1:5190/ 을 엽니다(내 맵). 맵을 누르면 장면 에디터가 열리고, 고친 것은 저절로 저장됩니다. 기본 맵은 원본이 남고 복사본을 고칩니다. [다른 이름으로 저장]에서 게임 폴더 같은 다른 폴더를 고를 수 있습니다. Claude Code에서 이 폴더를 열면 `.mcp.json`의 `mapsmith` 서버가 붙습니다. 작업 순서는 [CLAUDE.md](CLAUDE.md)에 있습니다.
 
 ```powershell
 node tools/bake.mjs scenes/caldera.scene.json

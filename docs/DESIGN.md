@@ -333,12 +333,16 @@ scene.parts[i].edits[k]            (흩뿌린 오브젝트 하나: object 연산
 
 ## 내 맵 (2026-12-04)
 
+- [다른 이름으로 저장]에서 폴더를 고른 맵과 MakerHub 프로젝트에 만든 맵은 `<폴더>/mapsmith/<제목>/<키>_<번호>.scene.json`입니다. 옆에 `parts/`, `assets/`(새로 만든 모양), `bake/`가 있습니다. 고른 폴더 목록은 `scenes/.games.json`(이 PC만), 폴더 표시는 `mapsmith/mapsmith.json`. 표시 없는 `mapsmith` 폴더에는 쓰지 않습니다.
+- 모양은 MapSmith의 `parts/gen`, `assets/gen`에서 만들고 게임 폴더와 맞춥니다(더 새 파일이 이김). 글로 부탁할 때 Claude의 쓰기 권한은 게임 폴더로 넓히지 않습니다.
+- 다른 폴더로 옮기면(`map_move`) 이름이 바뀌고(모양 파일도 새 이름), 예전 파일은 휴지통에 남습니다. 게임 맵의 휴지통은 `mapsmith/.trash/`(git 제외).
+- MakerHub 플러그인: `map:<이름>`은 내 맵입니다. 파일을 바로 고치고, 열린 에디터는 파일이 바뀐 것을 보고 따라갑니다. 고치기 전 상태는 `scenes/.undo/`에 하나 남습니다(`map_undo`).
 - 맵 하나 = `scenes/<이름>.scene.json` = 주소 `/map/<이름>`. 목록은 `/`(`src/editor/maps.html`), 파일 일은 `server/maps.mjs`.
 - 고칠 때마다 저절로 저장합니다. 열어 보기, 그림 그리기, 파일이 밖에서 바뀐 것은 저장하지 않습니다. 시험·렌더 도구는 `MAPSMITH_AGENT_FILES=0`으로 저장을 끕니다.
 - 기본 맵(`EXAMPLES`)을 고치면 복사본 `my_map_<번호>`로 이어집니다(`map-name` 이벤트로 화면 주소도 바뀜). 되돌리기 기록은 맵 하나 안에서만 씁니다.
 - 새로 만든 모양(`ask_<맵>_*.js`)은 맵마다 따로입니다. 복사하면 파일과 이름을 새로 만듭니다. 에셋 난수는 생성기 이름에서 나오므로 복사본에 `like: '<원래 이름>'`을 넣어 같은 모양을 지킵니다. 다른 파일이 쓰는 이름은 등록을 거절합니다.
 - 지운 맵은 `scenes/trash/`에 남고 번호는 다시 쓰지 않습니다.
-- 주소: `GET /api/maps`, `/api/maps/picture/<이름>`, `POST /api/maps/{copy,rename,delete,restore}`. 한 번에 한 맵만 열립니다. 다른 맵 화면에서 늦게 온 변경은 409로 거절합니다.
+- 주소: `GET /api/maps`, `/api/maps/picture/<이름>`, `POST /api/maps/{copy,rename,delete,restore,move,connect,disconnect,pick-folder}`(pick-folder는 이 PC에 윈도우 폴더 선택 창을 엶, `server/pick-folder.mjs`). 한 번에 한 맵만 열립니다. 다른 맵 화면에서 늦게 온 변경은 409로 거절합니다.
 
 ## 화면 효과를 게임으로 (2026-12-04)
 

@@ -17,6 +17,7 @@ import { runSceneChecks } from "../src/scene/checks.js";
 import { renderSceneViews, renderOne, materialShots } from "./scene-render.ts";
 import { loadUserGenerators } from "../src/scene/assets/user.mjs";
 import { loadUserParts } from "../src/scene/partsUser.mjs";
+import { Maps, EXAMPLES, cleanTitle } from "../server/maps.mjs";
 import { userParts } from "../src/scene/partgen.js";
 import { writeBake } from "../src/bake/write.mjs";
 import { newBrief, normalizeBrief, applyAnswer, nextStep, confirmGate, reopen, guideText } from "../src/scene/brief.js";
@@ -123,15 +124,42 @@ server.registerTool("check_map", {
 }));
 
 const NL = String.fromCharCode(10);
-await loadUserGenerators(ROOT); // agent-written generators in assets/gen/ (checked before use)
-await loadUserParts(ROOT); // agent-written parts in parts/gen/ (checked before use)
+// agent-written shapes (parts/gen, assets/gen; checked before use), read again when a file changed
+let shapesSeen = "";
+async function loadShapes() {
+  const now = ["parts", "assets"].flatMap((d) => { const p = path.join(ROOT, d, "gen"); return fs.existsSync(p) ? fs.readdirSync(p).map((f) => `${d}/${f} ${fs.statSync(path.join(p, f)).mtimeMs}`) : []; }).join();
+  if (now === shapesSeen) return;
+  shapesSeen = now;
+  await loadUserGenerators(ROOT);
+  await loadUserParts(ROOT);
+}
+await loadShapes();
+
+// ---- "내 맵" (server/maps.mjs): map:<name> is the person's own map. It is changed in place; an open editor shows it at once. ----
+const maps = new Maps(ROOT);
+const EDITOR = (process.env.MAPSMITH_EDITOR_URL || "http://127.0.0.1:5190").replace(/\/$/, "");
+const START_HELP = `켜는 법: MakerHub 터미널에서 아래 명령을 실행합니다 (에이전트는 terminal_run으로, 사람 승인 뒤). 휴대폰에서도 열려면 이렇게 MakerHub 터미널에서 켜야 합니다.${NL}  cd "${ROOT}"; npm start`;
+function mapOf(file?: string): string | null {
+  const m = /^map:([\w-]+)$/.exec(file || "")?.[1];
+  if (m) return m;
+  const f = path.resolve(ROOT, file || ""), name = path.basename(f, ".scene.json"); // the path of a map also means the map (an example: the file itself, as before)
+  try { return file && !(name in EXAMPLES) && maps.find(name) && path.relative(maps.find(name)!, f) === "" ? name : null; } catch { return null; }
+}
+const makingNow = async (name: string) => { try { const r: any = await (await fetch(`${EDITOR}/api/ask`, { signal: AbortSignal.timeout(1500) })).json(); return r.running && r.map === name; } catch { return false; } };
+const tryMap = <T>(f: () => T): T => { try { return f(); } catch (e: any) { throw new PluginError("bad_input", String(e?.message || e)); } };
+function writeMap(scene: any) { if (maps.has(scene.name)) maps.keep(scene.name); tryMap(() => maps.write(scene)); }
+const projectGame = (project?: string, folder?: string) => (project ? tryMap(() => maps.connect(project, folder)).key : null);
 // ======================= scenes (conversation workflow, file based) =======================
 const sceneSource = {
-  file: z.string().max(400).optional().describe("장면 파일 경로 (MapSmith 폴더 기준, 예: scenes/caldera.scene.json)"),
+  file: z.string().max(400).optional().describe("내 맵은 map:<이름> (이름은 map_list에서 봅니다). 그 밖에는 장면 파일 경로 (MapSmith 폴더 기준, 예: scenes/caldera.scene.json)"),
   scene: z.record(z.any()).optional().describe("장면 JSON 자체 (file 대신)"),
   brief: z.string().max(48).optional().describe("브리프 이름: 주면 결과(새 장면 파일, 보여 준 그림, 굽기)를 그 브리프에 적습니다"),
 };
-function loadScene(args: { file?: string; scene?: Record<string, unknown> }) {
+async function loadScene(args: { file?: string; scene?: Record<string, unknown> }) {
+  const map = args.scene ? null : mapOf(args.file);
+  if (map) tryMap(() => maps.sync(map));
+  await loadShapes();
+  if (map) return normalizeScene({ ...tryMap(() => maps.read(map)), name: map });
   if (args.scene) return normalizeScene(args.scene);
   if (!args.file) throw new PluginError("bad_input", "file이나 scene 중 하나가 필요합니다.");
   const f = path.resolve(ROOT, args.file);
@@ -144,6 +172,8 @@ function sceneChecks(scene: any, built: any) {
   const c = runSceneChecks(scene, JSON.parse(fs.readFileSync(f, "utf8")), built);
   return { ok: c.ok, passed: c.passed, total: c.total, ms: c.ms, items: c.items };
 }
+const writeJson = (job: Job, name: string, v: unknown) => { fs.writeFileSync(path.join(job.dir, name), JSON.stringify(v, null, 2) + NL); job.files.push(name); };
+const EMPTY_VIEWS = { hero: { pos: [40, 34, 50], look: [0, 0, 0], fov: 38 }, play: { pos: [0, 12, -30], look: [0, 3, 0], fov: 55 }, top: { pos: [0.01, 90, 0.01], look: [0, 0, 0], fov: 38 } };
 const viewList = z.array(z.string().max(32)).max(4).optional().describe("그릴 각도 (예: hero, play, edge, top)");
 
 // ---- briefs (M8): kept in the plugin's output folder, briefs/<name>.brief.json (originals are never changed) ----
@@ -155,7 +185,7 @@ function saveBrief(b: any) { fs.mkdirSync(BRIEF_DIR, { recursive: true }); fs.wr
 const relScene = (f: string) => (inside(f, ROOT) ? path.relative(ROOT, f).split(path.sep).join("/") : f);
 function briefCtx(b: any) {
   let sc: any = null;
-  try { sc = normalizeScene(JSON.parse(fs.readFileSync(path.resolve(ROOT, b.scene), "utf8"))); } catch {}
+  try { sc = normalizeScene(JSON.parse(fs.readFileSync(mapOf(b.scene) ? maps.file(mapOf(b.scene)!) : path.resolve(ROOT, b.scene), "utf8"))); } catch {}
   if (!sc) return { sceneExists: false, sceneHash: null, walkParts: 0, checks: null, baked: b.baked };
   const built = buildScene(sc);
   const c = sceneChecks(sc, built);
@@ -193,20 +223,29 @@ server.registerTool("scene_parts", {
 }));
 
 const opItem = z.record(z.any());
-const scenePatchShape = { ...sceneSource, ops: z.array(opItem).min(1).max(50).describe("set/move/add/remove/hide/rename/note/view/asset/palette/style/object 연산 목록 (MapSmith docs/DESIGN.md 장면 절). style {style: toon-warm|toon-soft|real|volcanic}은 장면 전체의 보이는 방식(volcanic = 질감·흐르는 용암·빛 번짐). look {values: {exposure, sun, sunEl, sunAz, ambient, ao, bloom, bloomRadius, bloomThreshold, fogColor, fogStart, fogDepth, skyLow, skyMid, skyHigh, lavaHeat, lavaSpeed, lavaCrack, lavaMelt, lavaLight, embers, emberSize, emberHeight: 값 | null}, reset?: 'all'}은 화면 효과(보이는 것만, 맵 모양·굽기는 그대로). object {id, k, pos?: [x, z], yaw?, s?, del?, reset?}은 흩뿌린 나무·바위 하나만 고칩니다"), views: viewList };
+const scenePatchShape = { ...sceneSource, ops: z.array(opItem).min(1).max(50).describe("set/move/add/remove/hide/rename/note/view/asset/palette/style/object 연산 목록 (MapSmith docs/DESIGN.md 장면 절). style {style: toon-warm|toon-soft|real|volcanic}은 장면 전체의 보이는 방식(volcanic = 질감·흐르는 용암·빛 번짐). look {values: {exposure, sun, sunEl, sunAz, ambient, ao, bloom, bloomRadius, bloomThreshold, fogColor, fogStart, fogDepth, skyLow, skyMid, skyHigh, lavaHeat, lavaSpeed, lavaCrack, lavaMelt, lavaLight, embers, emberSize, emberHeight: 값 | null}, reset?: 'all'}은 화면 효과(보이는 것만, 맵 모양·굽기는 그대로). object {id, k, pos?: [x, z], yaw?, s?, del?, reset?}은 흩뿌린 나무·바위 하나만 고칩니다"), views: viewList, project: z.string().max(400).optional().describe("기본 맵(map:caldera)을 고칠 때만: 복사본을 저장할 게임 프로젝트의 실제 폴더") };
 server.registerTool("scene_patch", {
   title: "장면 고치기",
-  description: "장면 파일에 연산(값 바꾸기, 부품 추가·삭제, 옮기기, 숨기기, 결정 기록)을 적용해 새 장면 JSON과 바뀐 내용(changes.json)을 쓰고, 각도를 주면 그림(JPEG)도 만듭니다. 원본 파일은 바꾸지 않습니다. 그림에는 Chrome이나 Edge가 필요합니다. 돈이 들지 않습니다.",
+  description: "장면 파일에 연산(값 바꾸기, 부품 추가·삭제, 옮기기, 숨기기, 결정 기록)을 적용해 새 장면 JSON과 바뀐 내용(changes.json)을 쓰고, 각도를 주면 그림(JPEG)도 만듭니다. file이 map:<이름>이면 그 맵을 바로 바꿔 저장합니다(map_undo로 한 번 되돌림, 기본 맵이면 내 맵에 복사본을 만들고 changes.json의 map에 새 이름). 그 밖의 파일은 원본을 바꾸지 않습니다. 그림에는 Chrome이나 Edge가 필요합니다. 돈이 들지 않습니다.",
   inputSchema: scenePatchShape,
 }, (args, extra) => runJob({ tool: "scene_patch", args, extra: extra as unknown as Extra, paid: false, schema: z.object(scenePatchShape) }, async (job) => {
-  const scene = loadScene(args);
+  const scene = await loadScene(args);
   await job.progress(0, 3, "연산을 적용하는 중입니다");
   const r = applyOps(scene, args.ops);
   if (!r.changes.length && r.errors.length) throw new PluginError("bad_input", r.errors.join(" / "));
+  let map = args.scene ? null : mapOf(args.file), copiedFrom: string | null = null;
+  if (map && await makingNow(map)) throw new PluginError("bad_input", "MapSmith 화면에서 이 맵을 만드는 중입니다. 끝난 뒤에 다시 부릅니다.");
+  if (map && map in EXAMPLES) { // examples stay as they are
+    copiedFrom = map;
+    const own = tryMap(() => maps.own({ ...r.scene, title: cleanTitle(r.scene.title) || EXAMPLES[map as keyof typeof EXAMPLES] }, maps.newName(projectGame(args.project))));
+    await loadShapes();
+    r.scene = normalizeScene(own.scene); map = r.scene.name;
+  }
+  if (map && r.changes.length) writeMap(r.scene);
   const built = buildScene(r.scene);
   const name = `${r.scene.name}.scene.json`;
   fs.writeFileSync(path.join(job.dir, name), JSON.stringify(r.scene, null, 2) + NL); job.files.push(name);
-  fs.writeFileSync(path.join(job.dir, "changes.json"), JSON.stringify({ changes: r.changes, errors: r.errors, warnings: validateScene(r.scene), hash: built.hash, stats: built.stats, checks: sceneChecks(r.scene, built) }, null, 2) + NL); job.files.push("changes.json");
+  fs.writeFileSync(path.join(job.dir, "changes.json"), JSON.stringify({ ...(map ? { map: `map:${map}`, savedTo: maps.file(map), editor: `${EDITOR}/map/${map}`, copiedFrom } : {}), changes: r.changes, errors: r.errors, warnings: validateScene(r.scene), hash: built.hash, stats: built.stats, checks: sceneChecks(r.scene, built) }, null, 2) + NL); job.files.push("changes.json");
   let shownViews: string[] = [];
   if (args.views?.length) {
     const views = args.views.filter((v) => r.scene.views[v]);
@@ -214,7 +253,7 @@ server.registerTool("scene_patch", {
     job.files.push(...shot.files);
     shownViews = views;
   }
-  briefRecord(args.brief, (b) => { b.scene = relScene(path.join(job.dir, name)); for (const v of shownViews) b.shown[v] = built.hash; });
+  briefRecord(args.brief, (b) => { b.scene = map ? `map:${map}` : relScene(path.join(job.dir, name)); for (const v of shownViews) b.shown[v] = built.hash; });
   await job.progress(3, 3, `끝났습니다. 바뀐 것 ${r.changes.length}개, 해시 ${built.hash}`);
   return { files: job.files };
 }));
@@ -225,7 +264,7 @@ server.registerTool("scene_check", {
   description: "장면을 게임 프로필(profiles/) 기준으로 재서 checks.json을 씁니다: 걷는 면 경사, 다리 위 둘 나란히, 스폰 자리, 떨어지는 곳 아래 바닥 없음, 삼각형 예산. 판정이 실패여도 작업은 done이고 결과는 ok 칸에 있습니다. 돈이 들지 않습니다.",
   inputSchema: sceneCheckShape,
 }, (args, extra) => runJob({ tool: "scene_check", args, extra: extra as unknown as Extra, paid: false, schema: z.object(sceneCheckShape) }, async (job) => {
-  const scene = loadScene(args);
+  const scene = await loadScene(args);
   await job.progress(0, 2, "장면을 짓는 중입니다");
   const built = buildScene(scene);
   await job.progress(1, 2, "재는 중입니다");
@@ -243,7 +282,7 @@ server.registerTool("scene_render", {
   description: "장면을 각도별로 그려 JPEG로 씁니다 (MapSmith 장면 에디터와 같은 그리기). 각도를 안 주면 장면에 적힌 각도 전부(최대 4개). Chrome이나 Edge가 필요합니다. 돈이 들지 않습니다.",
   inputSchema: sceneRenderShape,
 }, (args, extra) => runJob({ tool: "scene_render", args, extra: extra as unknown as Extra, paid: false, schema: z.object(sceneRenderShape) }, async (job) => {
-  const scene = loadScene(args);
+  const scene = await loadScene(args);
   const views = (args.views?.length ? args.views : Object.keys(scene.views)).filter((v) => scene.views[v]).slice(0, 4);
   if (!views.length) throw new PluginError("bad_input", "그릴 각도가 없습니다.");
   await job.progress(0, views.length + 2, "준비하는 중입니다");
@@ -259,7 +298,7 @@ server.registerTool("scene_bake", {
   description: "장면을 게임에 넣을 맵 파일로 굽습니다: 재질별로 합친 정적 메시 LOD 3단계(map_lod0~2.glb), 같은 나무·바위는 한 번만 두고 위치 목록으로(props.glb + instances.json), 걸어서 닿는 곳만 남긴 콜리전(collision.glb), 색 팔레트(palette.png), 자리 표시(markers.json), 전후 수치(bake.json). 빛 굽기는 엔진이 합니다. 돈이 들지 않습니다.",
   inputSchema: sceneBakeShape,
 }, (args, extra) => runJob({ tool: "scene_bake", args, extra: extra as unknown as Extra, paid: false, schema: z.object(sceneBakeShape) }, async (job) => {
-  const scene = loadScene(args);
+  const scene = await loadScene(args);
   const f = path.join(ROOT, "profiles", `${String(scene.profile || "").replace(/[^a-zA-Z0-9_-]/g, "")}.json`);
   const profile = scene.profile && fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : null;
   await job.progress(0, 2, "굽는 중입니다");
@@ -268,40 +307,107 @@ server.registerTool("scene_bake", {
   job.files.push(...Object.keys(r.files));
   const C = r.report.collisionMatch;
   briefRecord(args.brief, (b) => { b.baked = { at: new Date().toISOString(), hash: r.report.hash, pass: C.pass, holes: C.holes, maxDevM: C.maxDevM, dir: job.dir }; });
+  const map = args.scene ? null : mapOf(args.file);
+  if (map && maps.home(map)) fs.cpSync(job.dir, path.join(path.dirname(maps.file(map)), "bake"), { recursive: true, filter: (f) => path.basename(f) !== "result.json" }); // the game's own copy
   await job.progress(2, 2, `끝났습니다. 그리기 호출 ${r.report.before.drawCalls} → ${r.report.after.drawCalls}, 콜리전 ${C.pass ? "통과" : "실패"}`);
   return { files: job.files };
 }));
 
+// ---- 내 맵 ----
+const projectArg = z.string().max(400).describe("게임 프로젝트의 실제 폴더 전체 경로 (작업용 복사본이 아닌 곳). 그 안의 mapsmith 폴더에만 씁니다");
+const folderArg = z.string().max(40).optional().describe("mapsmith 폴더를 게임이 이미 다른 용도로 쓸 때만: 사람이 정한 다른 폴더 이름");
+const mapArg = z.string().max(60).describe("map:<이름> (map_list에서 봅니다)");
+const mapName = (m: string) => { const n = mapOf(m) ?? mapOf(`map:${m}`); if (!n || !maps.has(n)) throw new PluginError("bad_input", `맵을 찾지 못했습니다: ${m}. map_list로 이름을 봅니다.`); return n; };
+const mapInfo = (n: string) => { const s = maps.read(n); return { file: `map:${n}`, title: maps.title(s, n), game: maps.home(n)?.dir ?? null, savedTo: maps.file(n), editor: `${EDITOR}/map/${n}` }; };
+const mapListShape = {};
+server.registerTool("map_list", {
+  title: "내 맵 목록",
+  description: "사람이 만든 맵(내 맵)과 기본 맵의 이름, 어느 게임의 맵인지, 에디터 주소를 maps.json으로 씁니다. 사람이 자기 맵을 고쳐 달라고 하면 먼저 이것으로 맵을 찾고, file 값(map:<이름>)을 scene_patch·scene_render·scene_edit·scene_bake에 넘깁니다. 돈이 들지 않습니다.",
+  inputSchema: mapListShape,
+}, (args, extra) => runJob({ tool: "map_list", args, extra: extra as unknown as Extra, paid: false, schema: z.object(mapListShape) }, async (job) => {
+  await job.progress(0, 1, "맵을 찾는 중입니다");
+  const list = maps.list();
+  writeJson(job, "maps.json", { maps: list.map((m) => ({ ...mapInfo(m.name), example: m.example })), games: maps.games().map(({ name, dir, missing }) => ({ name, dir, missing })) });
+  await job.progress(1, 1, `맵 ${list.length}개`);
+  return { files: job.files };
+}));
+
+const mapNewShape = { title: z.string().min(1).max(60).describe("맵 이름 (사람이 부르는 이름)"), project: projectArg.optional(), folder: folderArg, profile: z.string().max(48).optional().describe("게임 프로필 (profiles/<이름>.json)") };
+server.registerTool("map_new", {
+  title: "새 맵",
+  description: "내 맵에 빈 맵을 만들고 map.json을 씁니다. project를 주면 그 게임 폴더의 mapsmith 안에 저장합니다. 그 뒤 map.json의 file을 scene_patch에 넘겨 짓습니다. 돈이 들지 않습니다.",
+  inputSchema: mapNewShape,
+}, (args, extra) => runJob({ tool: "map_new", args, extra: extra as unknown as Extra, paid: false, schema: z.object(mapNewShape) }, async (job) => {
+  await job.progress(0, 1, "맵을 만드는 중입니다");
+  const name = tryMap(() => maps.newName(projectGame(args.project, args.folder)));
+  const profile = args.profile && fs.existsSync(path.join(ROOT, "profiles", `${briefName(args.profile)}.json`)) ? briefName(args.profile) : "bonkfire";
+  writeMap(normalizeScene({ name, title: cleanTitle(args.title), profile, parts: [], views: EMPTY_VIEWS, notes: [] }));
+  writeJson(job, "map.json", mapInfo(name));
+  await job.progress(1, 1, `map:${name}`);
+  return { files: job.files };
+}));
+
+const mapMoveShape = { map: mapArg, project: projectArg, folder: folderArg };
+server.registerTool("map_move", {
+  title: "맵을 게임 폴더로 옮기기",
+  description: "내 맵 하나를 게임 프로젝트의 mapsmith 폴더로 옮기고 map.json에 새 이름을 씁니다(이름이 바뀝니다). 게임에 원래 있던 파일은 건드리지 않습니다. MapSmith 서버(npm start)가 켜져 있어야 합니다. 돈이 들지 않습니다.",
+  inputSchema: mapMoveShape,
+}, (args, extra) => runJob({ tool: "map_move", args, extra: extra as unknown as Extra, paid: false, schema: z.object(mapMoveShape) }, async (job) => {
+  await job.progress(0, 1, "맵을 옮기는 중입니다");
+  const name = mapName(args.map), game = projectGame(args.project, args.folder);
+  let r: any; // the editor moves it, because it may have the map open
+  try { r = await (await fetch(`${EDITOR}/api/maps/move`, { method: "POST", body: JSON.stringify({ name, game }), signal: AbortSignal.timeout(20000) })).json(); } catch { throw new PluginError("bad_input", `MapSmith 서버(${EDITOR})가 꺼져 있습니다. ${START_HELP}`); }
+  if (r.error) throw new PluginError("bad_input", r.error);
+  writeJson(job, "map.json", mapInfo(r.name));
+  await job.progress(1, 1, `map:${r.name}`);
+  return { files: job.files };
+}));
+
+const mapUndoShape = { map: mapArg };
+server.registerTool("map_undo", {
+  title: "맵 되돌리기",
+  description: "MakerHub에서 내 맵을 마지막으로 고친 것을 되돌립니다. 한 번 더 부르면 다시 고친 상태가 됩니다. 돈이 들지 않습니다.",
+  inputSchema: mapUndoShape,
+}, (args, extra) => runJob({ tool: "map_undo", args, extra: extra as unknown as Extra, paid: false, schema: z.object(mapUndoShape) }, async (job) => {
+  await job.progress(0, 1, "되돌리는 중입니다");
+  const name = mapName(args.map);
+  if (await makingNow(name)) throw new PluginError("bad_input", "MapSmith 화면에서 이 맵을 만드는 중입니다. 끝난 뒤에 다시 부릅니다.");
+  tryMap(() => maps.undo(name));
+  writeJson(job, "map.json", mapInfo(name));
+  await job.progress(1, 1, "되돌렸습니다");
+  return { files: job.files };
+}));
+
 // ---- hand editing: open the scene in the MapSmith scene editor (the person drags, turns, deletes; saves back) ----
-const sceneEditShape = { file: z.string().max(400).describe("장면 파일 경로 (scenes/... 또는 앞 도구가 쓴 outputs/makerhub/... 파일)"), brief: sceneSource.brief };
+const sceneEditShape = { file: z.string().max(400).describe("내 맵은 map:<이름>, 그 밖에는 장면 파일 경로 (scenes/... 또는 앞 도구가 쓴 outputs/makerhub/... 파일)"), brief: sceneSource.brief };
 server.registerTool("scene_edit", {
   title: "손으로 고치기 (장면 에디터 열기)",
-  description: "장면을 MapSmith 장면 에디터에 열고 주소를 edit.txt에 씁니다. 사람이 그 주소를 누르면 MakerHub 화면(휴대폰도)에서 3D로 돌려 보며 부품, 그리고 나무·바위 하나하나를 끌어 옮기고 돌리고 크기를 바꾸고 지울 수 있습니다. 원본(scenes/)은 결과 폴더에 복사해서 엽니다. 사람이 [저장]을 누르면 edit.txt의 '고칠 파일'에 써지므로, 다음 도구 호출에는 그 파일을 file로 넘깁니다. 에디터 서버가 꺼져 있으면 켜는 명령을 알려 줍니다. 돈이 들지 않습니다.",
+  description: "장면을 MapSmith 장면 에디터에 열고 주소를 edit.txt에 씁니다. 사람이 그 주소를 누르면 MakerHub 화면(휴대폰도)에서 3D로 돌려 보며 부품, 그리고 나무·바위 하나하나를 끌어 옮기고 돌리고 크기를 바꾸고 지울 수 있습니다. 내 맵(map:<이름>)은 그 맵이 그대로 열리고 저절로 저장됩니다. 그 밖의 파일은 결과 폴더에 복사해서 엽니다. 이때는 사람이 [저장]을 누르면 edit.txt의 '고칠 파일'에 써지므로, 다음 도구 호출에는 그 파일을 file로 넘깁니다. 에디터 서버가 꺼져 있으면 켜는 명령을 알려 줍니다. 돈이 들지 않습니다.",
   inputSchema: sceneEditShape,
 }, (args, extra) => runJob({ tool: "scene_edit", args, extra: extra as unknown as Extra, paid: false, schema: z.object(sceneEditShape) }, async (job) => {
-  const scene = loadScene(args);
+  const scene = await loadScene(args);
+  const map = mapOf(args.file);
   let f = path.resolve(ROOT, args.file);
-  if (!inside(f, OUTPUT_DIR)) { // never edit the original: work on a copy in this job's folder
+  if (map) f = maps.file(map);
+  else if (!inside(f, OUTPUT_DIR)) { // never edit the original: work on a copy in this job's folder
     const copy = path.join(job.dir, `${scene.name}.scene.json`);
     fs.writeFileSync(copy, JSON.stringify(scene, null, 2) + NL); job.files.push(path.basename(copy)); f = copy;
   }
-  if (!inside(f, ROOT)) throw new PluginError("bad_input", "장면 에디터는 MapSmith 폴더 안의 파일만 엽니다. 플러그인 결과 폴더(HUB_OUTPUT_DIR)가 MapSmith 폴더 밖에 있습니다.");
-  const rel = path.relative(ROOT, f).split(path.sep).join("/");
-  const base = (process.env.MAPSMITH_EDITOR_URL || "http://127.0.0.1:5190").replace(/\/$/, "");
+  if (!map && !inside(f, ROOT)) throw new PluginError("bad_input", "장면 에디터는 MapSmith 폴더 안의 파일만 엽니다. 플러그인 결과 폴더(HUB_OUTPUT_DIR)가 MapSmith 폴더 밖에 있습니다.");
+  const rel = map ? `map:${map}` : path.relative(ROOT, f).split(path.sep).join("/"), base = EDITOR;
   await job.progress(0, 1, "장면 에디터에 여는 중입니다");
   let r: any = null;
-  try { r = await (await fetch(`${base}/api/scene/open`, { method: "POST", body: JSON.stringify({ file: rel }), signal: AbortSignal.timeout(4000) })).json(); } catch { r = null; }
+  try { r = await (await fetch(`${base}/api/scene/open`, { method: "POST", body: JSON.stringify({ file: map ? `scenes/${map}.scene.json` : rel }), signal: AbortSignal.timeout(4000) })).json(); } catch { r = null; }
   const lines: string[] = [`고칠 파일: ${rel}`];
   if (!r || r.error) {
     lines.push(r?.error ? `에디터가 파일을 열지 못했습니다: ${r.error}` : `장면 에디터 서버(${base})가 꺼져 있습니다.`,
-      "켜는 법: MakerHub 터미널에서 아래 명령을 실행합니다 (에이전트는 terminal_run으로, 사람 승인 뒤). 휴대폰에서도 열려면 이렇게 MakerHub 터미널에서 켜야 합니다.",
-      `  cd "${ROOT}"; npm start`,
+      START_HELP,
       "켜진 뒤 scene_edit를 다시 부릅니다.");
   } else {
     lines.push(`에디터 주소: ${r.url}`,
       "이 주소를 사람에게 그대로 보여 줍니다. MakerHub에서 누르면 화면 가운데에 열립니다(휴대폰은 PC 터미널에서 서버를 켠 경우).",
       "에디터에서 할 수 있는 것: 끌어서 돌려 보기 · 부품을 누르고 화살표로 옮기기 · [돌리기]로 돌리기 · 나무·바위 하나를 눌러 옮기기·돌림·크기·지우기 · [되돌리기].",
-      "사람이 [저장]을 누르면 위 '고칠 파일'에 써집니다. 그 뒤 scene_patch·scene_render·scene_bake에 이 파일을 file로 넘기면 손으로 고친 것이 들어 있습니다(부품의 edits).");
+      map ? "고친 것은 저절로 저장됩니다. 다음 도구에도 같은 file을 넘깁니다." : "사람이 [저장]을 누르면 위 '고칠 파일'에 써집니다. 그 뒤 scene_patch·scene_render·scene_bake에 이 파일을 file로 넘기면 손으로 고친 것이 들어 있습니다(부품의 edits).");
   }
   briefRecord(args.brief, (b) => { b.scene = rel; });
   fs.writeFileSync(path.join(job.dir, "edit.txt"), lines.join(NL) + NL); job.files.push("edit.txt");
@@ -318,6 +424,7 @@ server.registerTool("part_reload", {
 }, (args, extra) => runJob({ tool: "part_reload", args, extra: extra as unknown as Extra, paid: false, schema: z.object(partReloadShape) }, async (job) => {
   await job.progress(0, 1, "부품 생성기를 검사하는 중입니다");
   const report = await loadUserParts(ROOT);
+  await fetch(`${EDITOR}/api/parts/reload`, { method: "POST", body: "{}", signal: AbortSignal.timeout(20000) }).catch(() => {}); // an open editor learns the new shapes too
   fs.writeFileSync(path.join(job.dir, "parts.json"), JSON.stringify({ parts: userParts(), report }, null, 2) + NL);
   job.files.push("parts.json");
   await job.progress(1, 1, `등록 ${report.filter((r: any) => r.ok).length} · 거절 ${report.filter((r: any) => !r.ok).length}`);
@@ -337,14 +444,13 @@ function pickRef(args: any) {
   throw new PluginError("bad_input", "ref(브리프의 참고 이미지)나 image 경로가 필요합니다.");
 }
 // the scene for ref tools: file/scene, or the brief's current scene
-function refScene(args: any) {
+async function refScene(args: any) {
   if (args.file || args.scene) return loadScene(args);
   const b = args.brief ? loadBrief(args.brief) : null;
   if (b) return loadScene({ file: b.scene });
   throw new PluginError("bad_input", "장면(file이나 scene) 또는 brief가 필요합니다.");
 }
 const savePngs = (job: Job, images: Record<string, Buffer>) => { for (const [k, v] of Object.entries(images)) { fs.writeFileSync(path.join(job.dir, k), v); job.files.push(k); } };
-const writeJson = (job: Job, name: string, v: unknown) => { fs.writeFileSync(path.join(job.dir, name), JSON.stringify(v, null, 2) + NL); job.files.push(name); };
 async function wrapErr<T>(f: () => Promise<T>): Promise<T> { try { return await f(); } catch (e: any) { throw e instanceof PluginError ? e : new PluginError("bad_input", String(e?.message || e)); } }
 
 const refAddShape = { brief: z.string().max(48), image: z.string().max(400).describe("참고 이미지 파일 (PNG·JPG·WebP·GIF·BMP)"), kind: z.enum(["perspective", "topdown"]).describe("perspective: 원근 그림(컨셉 아트·스크린샷), topdown: 위에서 본 스케치"), note: z.string().max(300).optional() };
@@ -372,7 +478,7 @@ server.registerTool("ref_palette", {
   inputSchema: refPaletteShape,
 }, (args, extra) => runJob({ tool: "ref_palette", args, extra: extra as unknown as Extra, paid: false, schema: z.object(refPaletteShape) }, async (job) => {
   await job.progress(0, 2, "장면을 그려 재질 색을 재는 중입니다");
-  const scene = refScene(args), rf = pickRef(args), view = args.view || "hero";
+  const scene = await refScene(args), rf = pickRef(args), view = args.view || "hero";
   const stats = scene.views[view] ? await materialStats(await materialShots(ROOT, scene, view, job.signal)) : null;
   await job.progress(1, 2, "참고 색을 뽑는 중입니다");
   const r = await wrapErr(() => refPalette(ROOT, rf.file, scene, args.k || 6, stats));
@@ -389,7 +495,7 @@ server.registerTool("ref_layout", {
   inputSchema: refLayoutShape,
 }, (args, extra) => runJob({ tool: "ref_layout", args, extra: extra as unknown as Extra, paid: false, schema: z.object(refLayoutShape) }, async (job) => {
   await job.progress(0, 1, "스케치를 읽는 중입니다");
-  let scene: any = null; try { scene = refScene(args); } catch {}
+  let scene: any = null; try { scene = await refScene(args); } catch {}
   const rf = pickRef(args);
   const r = await wrapErr(() => refLayout(ROOT, rf.file, scene, args.sizeM, { ...(args.treeGen ? { treeGen: args.treeGen } : {}), ...(args.rockGen ? { rockGen: args.rockGen } : {}) }));
   writeJson(job, "layout.json", r.info);
@@ -404,7 +510,7 @@ server.registerTool("ref_compare", {
   inputSchema: refCompareShape,
 }, (args, extra) => runJob({ tool: "ref_compare", args, extra: extra as unknown as Extra, paid: false, schema: z.object(refCompareShape) }, async (job) => {
   await job.progress(0, 2, "비교하는 중입니다");
-  const scene = refScene(args), rf = pickRef(args);
+  const scene = await refScene(args), rf = pickRef(args);
   const render = (sc: any, v: string, size: { w: number; h: number }) => renderOne(ROOT, sc, v, size, job.signal);
   const r = await wrapErr(() => refCompare(ROOT, rf.file, args.kind || rf.kind, scene, { view: args.view || "hero", sizeM: args.sizeM || 100, render }));
   writeJson(job, "compare.json", r.info);
@@ -421,7 +527,7 @@ server.registerTool("scene_sketch", {
   inputSchema: sceneSketchShape,
 }, (args, extra) => runJob({ tool: "scene_sketch", args, extra: extra as unknown as Extra, paid: false, schema: z.object(sceneSketchShape) }, async (job) => {
   await job.progress(0, 1, "그리는 중입니다");
-  const scene = refScene(args);
+  const scene = await refScene(args);
   const r = sceneSketch(scene, args.sizeM || 100);
   fs.writeFileSync(path.join(job.dir, "sketch.png"), r.png); job.files.push("sketch.png");
   writeJson(job, "legend.json", { sizeM: args.sizeM || 100, up: "북(-Z)", legend: r.legend });
@@ -432,7 +538,7 @@ server.registerTool("scene_sketch", {
 // ---- brief tools ----
 const nameArg = z.string().max(48).describe("브리프(맵) 이름, 영문·숫자·_·-");
 const textList = z.array(z.union([z.string().max(500), z.object({ text: z.string().max(500), why: z.string().max(500).optional() })])).max(20).optional();
-const briefStartShape = { name: nameArg, profile: z.string().max(48).optional().describe("게임 프로필 (profiles/<이름>.json, 예: bonkfire)"), from: z.string().max(400).optional().describe("이어서 다듬을 장면 파일 (없으면 빈 장면)") };
+const briefStartShape = { name: nameArg, profile: z.string().max(48).optional().describe("게임 프로필 (profiles/<이름>.json, 예: bonkfire)"), from: z.string().max(400).optional().describe("이어서 다듬을 맵 map:<이름> 또는 장면 파일. 새 맵은 먼저 map_new로 만들고 그 이름을 줍니다 (없으면 결과 폴더의 빈 장면)") };
 server.registerTool("brief_start", {
   title: "맵 만들기 시작 (브리프)",
   description: "사람과 새 맵을 만들기 시작하거나 이어서 엽니다. 단계: ① 컨셉 듣기 → ② 블록아웃(부품으로 짓고 그림 보여 주기) → 확정 A(사람 말) → ③ 다듬기(검사 통과) → 확정 B(사람 말) → ④ 굽기. guide.txt에 지금 할 일과 물어볼 것이 있습니다. 이후 scene_patch·scene_render·scene_bake에 brief 이름을 같이 넘기면 진행이 기록됩니다. 돈이 들지 않습니다.",
@@ -446,9 +552,9 @@ server.registerTool("brief_start", {
   if (!b) {
     const prof = args.profile && fs.existsSync(path.join(ROOT, "profiles", `${briefName(args.profile)}.json`)) ? briefName(args.profile) : null;
     let sceneFile: string;
-    if (args.from) { loadScene({ file: args.from }); sceneFile = args.from; }
+    if (args.from) { await loadScene({ file: args.from }); sceneFile = args.from; }
     else {
-      const sc = normalizeScene({ name, profile: prof, parts: [], views: { hero: { pos: [40, 34, 50], look: [0, 0, 0], fov: 38 }, play: { pos: [0, 12, -30], look: [0, 3, 0], fov: 55 }, top: { pos: [0.01, 90, 0.01], look: [0, 0, 0], fov: 38 } }, notes: [] });
+      const sc = normalizeScene({ name, profile: prof, parts: [], views: EMPTY_VIEWS, notes: [] });
       fs.writeFileSync(path.join(job.dir, `${name}.scene.json`), JSON.stringify(sc, null, 2) + NL);
       job.files.push(`${name}.scene.json`);
       sceneFile = relScene(path.join(job.dir, `${name}.scene.json`));
@@ -490,8 +596,9 @@ server.registerTool("brief_answer", {
     r.changes.push(`게임 프로필 ${r.brief.profile} (장면에도 넣으려면 scene_patch에 이 프로필이 있는 장면을 씁니다)`);
     // the brief's scene gets the profile too, written as a new file in this job folder
     try {
-      const sc = loadScene({ file: r.brief.scene });
-      if (sc.profile !== r.brief.profile) { const f = path.join(job.dir, `${sc.name}.scene.json`); fs.writeFileSync(f, JSON.stringify(normalizeScene({ ...sc, profile: r.brief.profile }), null, 2) + NL); job.files.push(`${sc.name}.scene.json`); r.brief.scene = relScene(f); }
+      const sc = await loadScene({ file: r.brief.scene }), map = mapOf(r.brief.scene);
+      if (sc.profile !== r.brief.profile && map) writeMap({ ...sc, profile: r.brief.profile });
+      else if (sc.profile !== r.brief.profile) { const f = path.join(job.dir, `${sc.name}.scene.json`); fs.writeFileSync(f, JSON.stringify(normalizeScene({ ...sc, profile: r.brief.profile }), null, 2) + NL); job.files.push(`${sc.name}.scene.json`); r.brief.scene = relScene(f); }
     } catch {}
   }
   briefOut(job, r.brief, [`적었습니다: ${r.changes.join(" · ") || "없음"}`, ...r.warnings, `지금 장면 파일: ${r.brief.scene}`]);

@@ -452,6 +452,7 @@ function listen() {
     }
     if (ev.type === 'ask') renderAsk(ev.state);
     if (ev.type === 'map-name' && ev.from === S.scene.name) { S.scene.name = ev.to; S.scene.title = ev.title; if (ev.from !== ev.to) $('msg').textContent = '기본 맵은 그대로 두고, 내 맵에 복사본을 만들었습니다.'; showFile(); }
+    if (ev.type === 'save-error') $('msg').textContent = ev.text;
     if (ev.type === 'scene-view' && ev.view) setView(ev.view);
     if (ev.type === 'scene-select') select(ev.id, false);
     if (ev.type === 'generators') { await loadUserGens(); rebuild(); }

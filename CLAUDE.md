@@ -40,11 +40,13 @@
 
 ## 사람이 손으로 고칠 때 (M11)
 - 에디터(`/scene`)에서 사람이 부품·나무·바위를 끌어 옮기고 지웁니다. 고친 것은 부품의 `edits`(오브젝트 하나)와 `at`·`yaw`(부품 전체)에 남습니다. `scene_get`으로 보고 덮어쓰지 않습니다. 에이전트가 오브젝트 하나를 고칠 때는 `{op:"object", id, k, pos?, yaw?, s?, del?, reset?}`.
-- MakerHub: 사람이 "손으로 고칠래"라고 하면 `scene_edit {file}` → edit.txt의 주소를 그대로 보여 줍니다. 서버가 꺼져 있으면 edit.txt의 명령을 `terminal_run`으로(승인 뒤) 켜고 다시 부릅니다. 사람이 [저장]한 뒤에는 edit.txt의 "고칠 파일"을 다음 도구의 `file`로 넘깁니다.
+- MakerHub: 사람이 "손으로 고칠래"라고 하면 `scene_edit {file}`(내 맵은 `map:<이름>`) → edit.txt의 주소를 그대로 보여 줍니다. 서버가 꺼져 있으면 edit.txt의 명령을 `terminal_run`으로(승인 뒤) 켜고 다시 부릅니다. 사람이 [저장]한 뒤에는 edit.txt의 "고칠 파일"을 다음 도구의 `file`로 넘깁니다.
 - 시험: `node tools/m11-hand.mjs`(자기 서버 5202, PC·휴대폰 화면) → `media/m11/`
 
 ## 내 맵
-- 맵은 고칠 때마다 `scenes/<이름>.scene.json`에 저절로 저장됩니다. `scene_patch`도 열린 맵 파일을 바로 바꿉니다. 잘못 고쳤으면 `scene_undo`.
+- 맵은 고칠 때마다 저절로 저장됩니다. 보통은 `scenes/my_map_<번호>.scene.json`, 다른 폴더를 고른 맵은 `<폴더>/mapsmith/<제목>/`(맵, 새로 만든 모양, `bake/`)입니다.
+- MapSmith는 혼자서도 쓰는 도구입니다. 웹 화면에 게임이나 MakerHub 전용 기능을 넣지 않습니다(다른 폴더는 [다른 이름으로 저장]). MakerHub 연결은 플러그인 쪽에만 둡니다.
+- 다른 폴더에는 사람이 고른 폴더의 `mapsmith` 안에만 씁니다. 그 폴더를 이미 다른 용도로 쓰면 쓰지 않고 다른 이름을 물어봅니다. `scene_patch`도 열린 맵 파일을 바로 바꿉니다. 잘못 고쳤으면 `scene_undo`.
 - 기본 맵(칼데라)은 원본으로 둡니다. 고치면 내 맵에 복사본(`my_map_<번호>`)이 생기고, 그 뒤로는 복사본이 열려 있습니다. 게임에 다시 넣을 때는 어느 맵 파일인지 확인합니다.
 - 다른 맵의 `ask_` 모양을 쓰지 않습니다. 맵을 복사하면 모양 파일도 복사됩니다.
 
@@ -52,7 +54,8 @@
 - `/map/<이름>` 왼쪽 위 칸에서 사람이 글로 부탁하면 `server/ask.mjs`가 이 PC의 Claude를 불러 열린 장면을 고칩니다. 쓸 수 있는 파일은 그 맵의 `parts/gen/ask_<맵>_*.js`, `assets/gen/ask_<맵>_*.js`뿐입니다. 이 권한을 넓히지 않습니다.
 
 ## MakerHub 에이전트 창
-MakerHub에 MapSmith 플러그인이 붙어 있으면 `plugin_list` → `plugin_call`로 `scene_render`·`scene_check`·`scene_patch`·`scene_bake`를 씁니다(Claude Code·Cursor 둘 다). `scene_patch`는 결과 폴더에 새 장면 파일을 쓰므로, 다음 호출은 그 파일 경로(`outputs/makerhub/...`)를 `file`로 넘깁니다.
+사람이 자기 맵을 말하면 `map_list`로 찾아 `file: "map:<이름>"`을 다른 도구에 넘깁니다. 그 맵이 바로 바뀌고 저장됩니다(`map_undo`로 되돌림). 새 맵은 `map_new {title, project}`, 게임 폴더로 옮기기는 `map_move {map, project}`. project는 지금 열린 프로젝트의 실제 폴더입니다.
+MakerHub에 MapSmith 플러그인이 붙어 있으면 `plugin_list` → `plugin_call`로 `scene_render`·`scene_check`·`scene_patch`·`scene_bake`를 씁니다(Claude Code·Cursor 둘 다). 내 맵이 아닌 장면 파일은 `scene_patch`가 결과 폴더에 새 파일을 쓰므로, 다음 호출은 그 파일 경로(`outputs/makerhub/...`)를 `file`로 넘깁니다.
 
 ## MapSmith 도구가 없는 에이전트
 장면 파일을 직접 고칩니다. 순서와 규칙은 `scenes/README.md`에 있습니다. 요약:
