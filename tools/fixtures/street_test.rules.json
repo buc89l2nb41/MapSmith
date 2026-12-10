@@ -1,0 +1,20 @@
+{
+  "profile": {
+    "base": "walker_closed",
+    "capsule": {
+      "radius": 0.32,
+      "halfHeight": 0.9
+    }
+  },
+  "default": "solid",
+  "rules": [
+    {
+      "node": "*ground*",
+      "role": "walk"
+    },
+    {
+      "material": "leaf",
+      "role": "dress"
+    }
+  ]
+}

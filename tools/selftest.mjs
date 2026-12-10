@@ -622,5 +622,82 @@ console.log('\n[맵 끝 검사 (M2)]');
   ok(!runSceneChecks(park, walker).items.some((i) => i.id === 'edge_closed') && runSceneChecks(park, walker).ok && !runSceneChecks(JSON.parse(fs.readFileSync('scenes/caldera.scene.json', 'utf8')), bonk).items.some((i) => i.id === 'edge_closed'), '끝 처리 방식을 적지 않은 프로필(walker, bonkfire)은 이 검사가 없고 판정이 그대로');
 }
 
+console.log('\n[바깥 맵 GLB 검사]');
+{
+  const { readGlb } = await import('../src/ext/glb.js');
+  const { assignRoles, checkPieces, checkRules } = await import('../src/ext/external.js');
+  const { checkGlbFile, profileOf } = await import('../src/ext/run.mjs');
+  const { writeBake } = await import('../src/bake/write.mjs');
+  const { buildScene } = await import('../src/scene/scene.js');
+  const { makeIndex } = await import('../src/scene/checks.js');
+  const { sceneColliders } = await import('../src/scene/colliders.js');
+  const near = (a, b, e = 0.011) => Math.abs(a - b) <= e;
+  const tmp = (n) => fs.mkdtempSync(path.join(os.tmpdir(), n));
+
+  // the test street: a plain GLB with nothing but names (tools/make-glb-fixture.mjs)
+  const rules = JSON.parse(fs.readFileSync('tools/fixtures/street_test.rules.json', 'utf8'));
+  const dir = tmp('mapsmith-glb-'), r = checkGlbFile('tools/fixtures/street_test.glb', rules, dir), c = r.checks;
+  const cj = JSON.parse(fs.readFileSync(path.join(dir, 'colliders.json'), 'utf8'));
+  const of = (name) => cj.shapes.filter((s) => s.part === name);
+  ok(c.capsule.radius === 0.32 && c.profile === 'walker_closed+' && c.roles.walk.meshes === 1 && c.roles.dress.meshes === 1 && c.roles.solid.meshes === 10, `규칙으로 역할을 줌: 걷는 면 ${c.roles.walk.meshes}, 막는 것 ${c.roles.solid.meshes}, 꾸밈 ${c.roles.dress.meshes} (몸 반지름 ${c.capsule.radius} m로 덮어씀)`);
+  const kiosk = of('kiosk')[0], posts = of('lamp_posts');
+  ok(kiosk?.kind === 'box' && near(Math.abs(kiosk.yaw_deg), 25, 0.1) && near(kiosk.px, 9) && near(kiosk.pz, 3) && posts.length === 4 && posts.every((p) => p.kind === 'circle' && near(p.r, 0.12)) && of('awning').length === 0 && of('shop_a').length === 1, `충돌체: 25° 돌린 노점 상자, 가로등 원 ${posts.length}개(반지름 ${posts[0]?.r} m), 머리 위 차양은 없음 (전체 ${cj.shapes.length}개)`);
+  const gi = c.items.find((i) => i.id === 'gaps'), ei = c.items.find((i) => i.id === 'edge_closed'), ui = c.items.find((i) => i.id === 'uncollided');
+  ok(gi.value === 1 && near(c.gaps[0].gap, 0.4) && c.gaps[0].parts.includes('shop_b') && c.gaps[0].parts.includes('shop_c'), `가게 사이 0.4 m 틈 한 곳만 잡음 (${c.gaps[0]?.parts.join(' · ')})`);
+  ok(!ei.pass && c.openEdges.open === 3 && c.openEdges.first.every((o) => o.at[0] > 20 && Math.abs(o.at[2]) <= 1) && !c.ok, `동쪽 담의 3 m 구멍만 열린 맵 끝으로 잡음 (${c.openEdges.closed}/${c.openEdges.ends} 막힘, 열린 곳 ${c.openEdges.open})`);
+  ok(ui.value === 3 && ui.parts[0] === 'bushes', '꾸밈으로 준 덤불 3개는 "보이는데 막지 않음"');
+  const png = fs.readFileSync(path.join(dir, 'top.png'));
+  ok(png.length > 500 && png.readUInt32BE(16) > 200 && png.readUInt32BE(20) > 100 && c.picture.legend.includes('빨간 점'), `위에서 본 그림 top.png (${png.readUInt32BE(16)} × ${png.readUInt32BE(20)} px, ${c.picture.pxPerM} px/m)`);
+  const r2 = checkGlbFile('tools/fixtures/street_test.glb', rules, tmp('mapsmith-glb2-'));
+  ok(JSON.stringify({ ...r.checks, ms: 0 }) === JSON.stringify({ ...r2.checks, ms: 0 }) && r.files['top.png'] === r2.files['top.png'], '같은 GLB와 규칙이면 같은 결과');
+
+  // rules: nothing marked as floor is told plainly; bad rules and packed files are refused
+  const noFloor = checkGlbFile('tools/fixtures/street_test.glb', { rules: [] }, tmp('mapsmith-glb3-')).checks;
+  ok(!noFloor.ok && noFloor.items[0].detail.includes('걷는 면(walk)이 없습니다') && noFloor.roleTable.some((t) => t.node === 'street_ground' && t.by === '기본'), '바닥 규칙이 없으면 실패하고, 어느 메시가 어떤 역할을 받았는지 표로 알려 줌');
+  ok(checkRules({ rules: [{ role: 'floor', node: 'a' }, { role: 'walk' }] }).length === 2 && checkRules({ default: 'walk', rules: [{ material: 'x*', role: 'skip' }] }).length === 0, '잘못된 규칙(없는 역할, 이름 무늬 없음)은 거절');
+  ok(profileOf({ profile: 'bonkfire' }).capsule.radius === 0.42 && profileOf({}).edge.mode === 'blocked' && profileOf({ profile: { edge: { mode: 'fall' } } }).edge.step === 1, '프로필: 이름으로 고르거나 walker_closed 위에 값만 덮어씀');
+  const glbOf = (json, bin) => { const j = Buffer.from(JSON.stringify(json)), jp = Buffer.concat([j, Buffer.alloc((4 - (j.length % 4)) % 4, 0x20)]), bp = Buffer.concat([bin, Buffer.alloc((4 - (bin.length % 4)) % 4)]); const h = Buffer.alloc(12); h.writeUInt32LE(0x46546c67, 0); h.writeUInt32LE(2, 4); h.writeUInt32LE(12 + 8 + jp.length + 8 + bp.length, 8); const jh = Buffer.alloc(8); jh.writeUInt32LE(jp.length, 0); jh.writeUInt32LE(0x4e4f534a, 4); const bh = Buffer.alloc(8); bh.writeUInt32LE(bp.length, 0); bh.writeUInt32LE(0x004e4942, 4); return new Uint8Array(Buffer.concat([h, jh, jp, bh, bp])); };
+  let refused = '';
+  try { readGlb(glbOf({ asset: { version: '2.0' }, extensionsUsed: ['EXT_meshopt_compression'], extensionsRequired: ['EXT_meshopt_compression'] }, Buffer.alloc(4))); } catch (e) { refused = e.message; }
+  ok(refused.includes('압축한 GLB는 읽지 않습니다'), '압축한 GLB는 이유를 말하고 거절');
+
+  // what a three.js exporter writes for an InstancedMesh: one indexed mesh, EXT_mesh_gpu_instancing, a parent with a matrix
+  {
+    const P = [-0.5, 0, -0.5, 0.5, 0, -0.5, 0.5, 0, 0.5, -0.5, 0, 0.5, -0.5, 2, -0.5, 0.5, 2, -0.5, 0.5, 2, 0.5, -0.5, 2, 0.5]; // a 1 x 2 x 1 m crate, origin at its foot
+    const I = [0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3, 3, 7, 4, 3, 4, 0];
+    const G = [-30, 0, -30, 30, 0, -30, 30, 0, 30, -30, 0, 30], GI = [0, 2, 1, 0, 3, 2];
+    const h = Math.SQRT1_2, T = [5, 0, 0, 0, 0, 6, -8, 0, -3], R = [0, 0, 0, 1, 0, h, 0, h, 0, 0, 0, 1], S = [1, 1, 1, 1, 1, 1, 2, 1, 4];
+    const parts = [new Float32Array(P), new Uint16Array(I), new Float32Array(G), new Uint16Array(GI), new Float32Array(T), new Float32Array(R), new Float32Array(S)];
+    let off = 0;
+    const views = parts.map((a) => { const v = { buffer: 0, byteOffset: off, byteLength: a.byteLength }; off += (a.byteLength + 3) & ~3; return v; });
+    const bin = Buffer.alloc(off);
+    parts.forEach((a, k) => Buffer.from(a.buffer).copy(bin, views[k].byteOffset));
+    const acc = (bufferView, componentType, count, type) => ({ bufferView, componentType, count, type });
+    const json = {
+      asset: { version: '2.0', generator: 'test' }, scene: 0, scenes: [{ nodes: [0] }], extensionsUsed: ['EXT_mesh_gpu_instancing'],
+      nodes: [{ name: 'world', matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1], children: [1, 2] }, { name: 'floor', mesh: 1 }, { name: 'crates', mesh: 0, extensions: { EXT_mesh_gpu_instancing: { attributes: { TRANSLATION: 4, ROTATION: 5, SCALE: 6 } } } }],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }, { primitives: [{ attributes: { POSITION: 2 }, indices: 3 }] }],
+      materials: [{ name: 'wood' }], buffers: [{ byteLength: off }], bufferViews: views,
+      accessors: [acc(0, 5126, 8, 'VEC3'), acc(1, 5123, 36, 'SCALAR'), acc(2, 5126, 4, 'VEC3'), acc(3, 5123, 6, 'SCALAR'), acc(4, 5126, 3, 'VEC3'), acc(5, 5126, 3, 'VEC4'), acc(6, 5126, 3, 'VEC3')],
+    };
+    const g = readGlb(glbOf(json, bin));
+    const { pieces } = assignRoles(g.entries, { rules: [{ node: 'floor', role: 'walk' }] });
+    const res = checkPieces(pieces, profileOf({})), sh = res.colliders.shapes.slice().sort((a, b) => a.px - b.px);
+    // parent moves everything +10 in x; the second crate is turned 90 degrees; the third is 2 x 4 m
+    ok(g.entries.filter((e) => e.node === 'crates').length === 3 && sh.length === 3 && near(sh[0].px, 2) && near(sh[0].pz, -3) && near(sh[1].px, 10) && near(sh[1].pz, 6) && near(sh[2].px, 15) && near(sh[2].pz, 0) && near(Math.max(sh[0].hx, sh[0].hz), 2) && near(Math.min(sh[0].hx, sh[0].hz), 1) && near(sh[2].hx, 0.5), `인스턴스 메시(EXT_mesh_gpu_instancing)와 부모 변환: 상자 3개가 제자리에 (${sh.map((s) => `${s.px}, ${s.pz}`).join(' / ')})`);
+  }
+
+  // a MapSmith bake read back as an outside GLB: roles come from the file, and the fixed colliders are the same
+  {
+    const cal = JSON.parse(fs.readFileSync('scenes/caldera.scene.json', 'utf8')), prof = JSON.parse(fs.readFileSync('profiles/bonkfire.json', 'utf8'));
+    const bdir = tmp('mapsmith-glb4-');
+    writeBake(cal, prof, bdir);
+    const g = readGlb(new Uint8Array(fs.readFileSync(path.join(bdir, 'map_lod0.glb')))), { pieces, table } = assignRoles(g.entries, {});
+    const ext = checkPieces(pieces, prof).colliders.shapes, b = buildScene(cal), own = sceneColliders(b, prof, makeIndex(b.pieces)).shapes.filter((s) => s.src === 'static');
+    const key = (s) => `${s.kind} ${s.px.toFixed(1)} ${s.pz.toFixed(1)} ${(s.r ?? s.hx).toFixed(1)}`;
+    ok(table.every((t) => t.by === '파일에 적힌 역할') && ext.length === own.length && ext.map(key).sort().join() === own.map(key).sort().join(), `MapSmith가 구운 map_lod0.glb를 바깥 GLB로 다시 읽으면 역할이 그대로이고 고정 충돌체 ${ext.length}개가 같음`);
+  }
+}
+
 console.log(`\n${n - fails}/${n} 통과`);
 process.exitCode = fails ? 1 : 0;

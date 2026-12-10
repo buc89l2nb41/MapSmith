@@ -36,6 +36,7 @@ MapSmith는 게임 저장소의 원래 파일을 고치지 않습니다(사람�
 - `left[]`: 상자·원으로 나타낼 수 없는 막는 덩어리(고리 모양 담, ㄱ자 덩어리, 기운 판자)입니다. `collision.glb`에만 있습니다. 메시 충돌을 쓰지 않는 게임은 이 목록을 보고 직접 정합니다.
 - `passThrough[]`: 몸 높이에 보이지만 꾸밈(`dress`)이라 막지 않는 것(덤불 등)입니다.
 - 바닥(걷는 면)은 여기 없습니다. `collision.glb`의 `collision:walk`를 씁니다.
+- MapSmith로 만들지 않은 맵도 같은 파일을 받을 수 있습니다: `node tools/glb-check.mjs <맵.glb> <규칙.json>` (플러그인 도구 `glb_check`). 이때 `part`는 GLB의 노드 이름입니다.
 - 값(프로필의 `colliders` 칸으로 바꿈): `minCover` 0.75, `minSide` 0.1 m, `minHeight` 0.1 m, `overhead` 0.5(띠 아래쪽 절반보다 위에서 시작하는 것은 머리 위로 보고 뺌).
 
 ## three.js 게임에서 화면 효과 쓰기 (0.170에서 확인)

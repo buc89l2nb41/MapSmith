@@ -235,19 +235,29 @@ export function buildColliders(input, profile, opts = {}) {
   for (const pc of input.statics || []) {
     if ((pc.role !== 'solid' && pc.role !== 'dress') || pc.uv) continue;
     const pos = pc.pos, nt = pos.length / 9;
+    let foot = Infinity;
+    for (let i = 1; i < pos.length; i += 3) if (pos[i] < foot) foot = pos[i];
     for (const g of groups(nt, (t, f) => { for (let k = 0; k < 9; k += 3) f(pos[t * 9 + k], pos[t * 9 + k + 1], pos[t * 9 + k + 2]); })) {
       const chunk = new Float32Array(g.length * 9);
       let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
       g.forEach((t, n) => { for (let k = 0; k < 9; k++) { const v = pos[t * 9 + k]; chunk[n * 9 + k] = v; const a = k % 3; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; } });
-      // the floor this chunk stands on: the lowest walkable height found under it (centre and halfway to its corners)
-      let floor = null;
+      // the floor this chunk stands on (looked up at its centre and halfway to its corners): the lowest walkable height
+      // within the chunk's own height; if there is none, the floor below it (a branch, a sign on a pole: the band is
+      // down there, so a thing up in the air gets no collider); off the floor altogether, the underside of the whole piece
+      // (a tree outside the walkable area: its branches are measured from the foot of its trunk)
+      let floor = null, below = null;
       const cx = (lo[0] + hi[0]) / 2, cz = (lo[2] + hi[2]) / 2;
       for (const [u, v] of [[0, 0], [-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]) {
-        const y = input.floorAt ? input.floorAt(cx + u * (hi[0] - lo[0]) / 2, hi[1], cz + v * (hi[2] - lo[2]) / 2, lo[1] - 1) : null;
-        if (y != null && (floor == null || y < floor)) floor = y;
+        if (!input.floorAt) break;
+        const x = cx + u * (hi[0] - lo[0]) / 2, z = cz + v * (hi[2] - lo[2]) / 2;
+        const y = input.floorAt(x, hi[1], z, lo[1] - 1);
+        if (y != null) { if (floor == null || y < floor) floor = y; continue; }
+        const d = input.floorAt(x, lo[1] - 1, z, lo[1] - 1000);
+        if (d != null && (below == null || d > below)) below = d;
       }
+      floor ??= below;
       const onFloor = floor != null;
-      if (!onFloor) floor = lo[1];
+      if (!onFloor) floor = foot;
       for (const r of fitObject(chunk, floor + step, floor + tall, O)) {
         const s = r.shape, at = [r3(s.cx), r3(s.cz)];
         const size = s.kind === 'circle' ? [r3(s.r * 2), r3(s.r * 2)] : [r3(s.hx * 2), r3(s.hz * 2)];
@@ -377,7 +387,7 @@ export function shapeGrid(shapes, cell = 4) {
 }
 // Places where a body cannot pass between two colliders but could look like it can: 0 < gap < body width, the two
 // shapes share body height, and the middle of the gap is not inside a third shape.
-export function findGaps(shapes, bodyWidth, minGap = 0.02) {
+export function findGaps(shapes, bodyWidth, minGap = 0.1) { // under 0.1 m nobody takes it for a way through (a wall set 5 cm off a house)
   const near = shapeGrid(shapes), out = [];
   shapes.forEach((A, i) => {
     const r = reach(A) + bodyWidth;
@@ -387,7 +397,7 @@ export function findGaps(shapes, bodyWidth, minGap = 0.02) {
       if (A.y1 <= B.y0 || B.y1 <= A.y0) continue;
       const g = shapeGap(A, B);
       if (g.gap <= minGap || g.gap >= bodyWidth - 0.005) continue;
-      if (shapes.some((C, k) => k !== i && k !== j && pointInShape(C, g.at[0], g.at[1]))) continue;
+      if (near(g.at[0], g.at[1], g.at[0], g.at[1]).some((k) => k !== i && k !== j && pointInShape(shapes[k], g.at[0], g.at[1]))) continue;
       out.push({ gap: r3(g.gap), at: [r3(g.at[0]), r3(Math.max(A.y0, B.y0)), r3(g.at[1])], parts: [...new Set([A.part, B.part])] });
     }
   });

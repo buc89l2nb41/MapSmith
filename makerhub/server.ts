@@ -23,6 +23,7 @@ import { writeBake } from "../src/bake/write.mjs";
 import { newBrief, normalizeBrief, applyAnswer, nextStep, confirmGate, reopen, guideText } from "../src/scene/brief.js";
 import { addRef, refPalette, refLayout, refCompare, sceneSketch, materialStats } from "../src/ref/refs.mjs";
 import { closeDecoder } from "../src/ref/decode.mjs";
+import { checkGlbFile } from "../src/ext/run.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const server = new McpServer({ name: "mapsmith", version: "0.1.0" });
@@ -310,6 +311,35 @@ server.registerTool("scene_bake", {
   const map = args.scene ? null : mapOf(args.file);
   if (map && maps.home(map)) fs.cpSync(job.dir, path.join(path.dirname(maps.file(map)), "bake"), { recursive: true, filter: (f) => path.basename(f) !== "result.json" }); // the game's own copy
   await job.progress(2, 2, `끝났습니다. 그리기 호출 ${r.report.before.drawCalls} → ${r.report.after.drawCalls}, 콜리전 ${C.pass ? "통과" : "실패"}`);
+  return { files: job.files };
+}));
+
+// ---- a map made outside MapSmith (a GLB a game exported): the same checks and simple colliders ----
+const glbCheckShape = {
+  glb: z.string().max(600).describe("GLB 파일 경로 (전체 경로, 또는 MapSmith 폴더 기준). 압축(meshopt·Draco)하지 않은 GLB, 미터, +Y 위"),
+  rules: z.object({
+    profile: z.union([z.string().max(48), z.record(z.any())]).optional().describe("게임 프로필 이름(profiles/<이름>.json) 또는 덮어쓸 값 { base, capsule: { radius, halfHeight }, stepHeight, walkableDeg, edge: { mode: 'blocked' | 'fall', step }, gap: { judge } }. 없으면 walker_closed"),
+    default: z.enum(["walk", "solid", "dress", "skip"]).optional().describe("규칙에 안 걸린 메시의 역할 (없으면 solid)"),
+    rules: z.array(z.object({ node: z.string().max(200).optional(), mesh: z.string().max(200).optional(), material: z.string().max(200).optional(), role: z.enum(["walk", "solid", "dress", "skip"]) })).max(200).optional().describe("이름 무늬(* 사용) → 역할. 먼저 맞는 규칙이 이깁니다. walk 걷는 면, solid 막는 것, dress 꾸밈(안 막음), skip 무시"),
+  }).optional().describe("어느 메시가 바닥이고 벽인지. 처음에는 바닥 규칙 하나만 주고, checks.json의 roleTable(메시 이름·재질·받은 역할)을 보고 고칩니다"),
+  rulesFile: z.string().max(600).optional().describe("규칙 JSON 파일 경로 (rules 대신)"),
+};
+server.registerTool("glb_check", {
+  title: "바깥 맵(GLB) 검사·충돌체",
+  description: "MapSmith로 만들지 않은 맵(게임이 내보낸 GLB)을 읽어 colliders.json(돌린 상자·원 단순 충돌체), checks.json(걷는 면 경사, 몸이 못 지나가는 좁은 틈, 맵 끝이 보이는 것으로 막혔는지, 메시마다 받은 역할), top.png(위에서 본 그림: 바닥·벽·충돌체·좁은 틈·열린 맵 끝)을 씁니다. 원본 GLB는 읽기만 합니다. 판정이 실패여도 작업은 done이고 결과는 checks.json의 ok 칸에 있습니다. 돈이 들지 않습니다.",
+  inputSchema: glbCheckShape,
+}, (args, extra) => runJob({ tool: "glb_check", args, extra: extra as unknown as Extra, paid: false, schema: z.object(glbCheckShape) }, async (job) => {
+  const at = (f: string) => (path.isAbsolute(f) ? f : path.resolve(ROOT, f));
+  const glb = at(args.glb);
+  if (!/[.]glb$/i.test(glb) || !fs.existsSync(glb)) throw new PluginError("bad_input", `GLB 파일을 찾지 못했습니다: ${args.glb}`);
+  let rules: any = args.rules;
+  if (!rules && args.rulesFile) { try { rules = JSON.parse(fs.readFileSync(at(args.rulesFile), "utf8")); } catch { throw new PluginError("bad_input", `규칙 파일을 읽지 못했습니다: ${args.rulesFile}`); } }
+  if (!rules) throw new PluginError("bad_input", "rules나 rulesFile이 필요합니다. 예: { rules: [{ node: \"*ground*\", role: \"walk\" }] }");
+  await job.progress(0, 2, "GLB를 읽고 재는 중입니다");
+  let r;
+  try { r = checkGlbFile(glb, rules, job.dir); } catch (e: any) { throw new PluginError("bad_input", String(e?.message || e)); }
+  job.files.push(...Object.keys(r.files));
+  await job.progress(2, 2, `끝났습니다. 검사 ${r.checks.passed}/${r.checks.total}, 충돌체 ${r.checks.colliders.shapes}개`);
   return { files: job.files };
 }));
 
