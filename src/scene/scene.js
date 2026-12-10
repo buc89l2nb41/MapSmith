@@ -186,5 +186,5 @@ export function buildScene(input) {
   };
   const hash = fingerprint(JSON.stringify(scene.parts), JSON.stringify(scene.assets), ...(scene.style !== DEFAULT_STYLE ? [`style:${scene.style}`] : []), ...(scene.palette ? [JSON.stringify(scene.palette)] : []), ...pieces.flatMap((pc) => (pc.col ? [pc.pos, pc.col] : [pc.pos])));
   stats.instances = instances.length;
-  return { scene, pieces, markers, instances, objects, stats, hash };
+  return { scene, pieces, markers, instances, objects, stats, hash, assetMesh: (id, variant) => ctx.asset(id, variant) };
 }

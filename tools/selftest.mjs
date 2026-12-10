@@ -487,5 +487,93 @@ console.log('\n[여기 없는 것 만들기]');
   ok(r.errors.length === 1 && r.scene.views.hero, '마지막 각도는 지울 수 없음');
 }
 
+console.log('\n[단순 충돌체 (M1)]');
+{
+  const { buildColliders, findGaps, shapeGap } = await import('../src/scene/colliders.js');
+  const { box, cylinder, torus, mat, applyMat } = await import('../src/scene/geom.js');
+  const { buildScene } = await import('../src/scene/scene.js');
+  const { runSceneChecks, makeIndex } = await import('../src/scene/checks.js');
+  const prof = JSON.parse(fs.readFileSync('profiles/walker.json', 'utf8')); // capsule r 0.35, height 1.8, step 0.3
+  const at = (piece, t, yawDeg = 0) => new Float32Array(applyMat(mat.trs(t, [0, (yawDeg * Math.PI) / 180, 0]), piece.pos));
+  const solid = (pos, partId = 'p') => ({ partId, mat: 'stone', role: 'solid', pos });
+  const run = (statics, extra = {}) => buildColliders({ statics, floorAt: () => 0, ...extra }, prof);
+  const near = (a, b, e = 0.011) => Math.abs(a - b) <= e;
+
+  // a 2 x 3 m block turned 30 degrees, a round post, a block above the head, a curb you step over
+  const r1 = run([solid(at(box(2, 3, 3), [5, 1.5, 2], 30), 'house'), solid(at(cylinder(0.4, 0.4, 3, 16), [-4, 1.5, 1]), 'post'), solid(at(box(2, 0.4, 2), [0, 2.6, 8]), 'sign'), solid(at(box(1, 0.2, 1), [0, 0.1, -6]), 'curb')]);
+  const house = r1.shapes.find((q) => q.part === 'house'), post = r1.shapes.find((q) => q.part === 'post');
+  const dims = house && [house.hx, house.hz].sort((a, b) => a - b);
+  ok(r1.shapes.length === 2 && house?.kind === 'box' && near(dims[0], 1) && near(dims[1], 1.5) && near(house.px, 5) && near(house.pz, 2) && (near(Math.abs(house.yaw_deg), 30, 0.1) || near(Math.abs(house.yaw_deg), 60, 0.1)), `돌린 상자 건물 → 상자 하나 (반 크기 ${dims?.join(' × ')} m, 돌림 ${house?.yaw_deg}°)`);
+  ok(post?.kind === 'circle' && near(post.r, 0.4) && near(post.px, -4) && near(post.pz, 1), `둥근 기둥 → 원 (반지름 ${post?.r} m)`);
+  ok(!r1.shapes.some((q) => q.part === 'sign' || q.part === 'curb'), '머리 위 간판과 넘어가는 턱(0.2 m)은 충돌체가 없음');
+  ok(near(house.y0, 0.3) && near(house.y1, 1.8), `막는 높이는 몸 높이 띠 (${house.y0}~${house.y1} m)`);
+
+  // the box as the game would use it: same push-out as a walker with turned boxes and circles (c, s from yaw_deg)
+  {
+    const yaw = (house.yaw_deg * Math.PI) / 180, b = { px: house.px, pz: house.pz, c: Math.cos(yaw), s: Math.sin(yaw), x0: -house.hx, x1: house.hx, z0: -house.hz, z1: house.hz }, r = prof.capsule.radius;
+    const p = { x: house.px - 6, z: house.pz + 0.2 };
+    for (let k = 0; k < 400; k++) {
+      p.x += 0.02; // walk straight at it
+      const dx = p.x - b.px, dz = p.z - b.pz;
+      let lx = b.c * dx - b.s * dz, lz = b.s * dx + b.c * dz;
+      if (lx <= b.x0 - r || lx >= b.x1 + r || lz <= b.z0 - r || lz >= b.z1 + r) continue;
+      const m = Math.min(lx - (b.x0 - r), b.x1 + r - lx, lz - (b.z0 - r), b.z1 + r - lz);
+      if (m === lx - (b.x0 - r)) lx = b.x0 - r; else if (m === b.x1 + r - lx) lx = b.x1 + r; else if (m === lz - (b.z0 - r)) lz = b.z0 - r; else lz = b.z1 + r;
+      p.x = b.px + b.c * lx + b.s * lz; p.z = b.pz - b.s * lx + b.c * lz;
+    }
+    // distance from the body centre to the real block must never be less than the body radius
+    const g = shapeGap(house, { kind: 'circle', px: p.x, pz: p.z, r: 0 }).gap;
+    ok(g >= r - 0.02 && p.x > house.px - 4, `밀어내기로 걸어 들어가면 벽 앞에서 미끄러짐 (몸 가운데와 벽 사이 ${g.toFixed(2)} m, 몸 반지름 ${r} m)`);
+  }
+
+  // not a box, not a circle: a ring wall around a yard stays mesh-only instead of becoming a filled disc
+  const ring = run([solid(new Float32Array(applyMat(mat.trs([0, 0.9, 0], [0, 0, 0], [1, 3, 1]), torus(6, 0.3, 32, 8).pos)), 'ring')]);
+  ok(ring.shapes.length === 0 && ring.left.length === 1 && ring.left[0].cover < 0.3, `고리 담은 상자·원으로 만들지 않고 메시 충돌만 있다고 알림 (채움 ${ring.left[0]?.cover})`);
+
+  // a gate: two posts and a beam above the head -> two colliders, the way through stays open
+  const gate = run([solid(at(box(0.4, 3, 0.4), [-1.2, 1.5, 0]), 'gate'), solid(at(box(0.4, 3, 0.4), [1.2, 1.5, 0]), 'gate'), solid(at(box(3, 0.4, 0.4), [0, 3.2, 0]), 'gate')]);
+  ok(gate.shapes.length === 2 && findGaps(gate.shapes, 0.7).length === 0, '문(기둥 둘 + 머리 위 보)은 기둥 둘만 막고, 2 m 틈은 좁은 틈이 아님');
+
+  // gaps: 0.4 m between two blocks is too narrow for a 0.7 m body; touching blocks and 1 m apart are fine
+  const two = (gap) => run([solid(at(box(2, 2, 2), [-1 - gap / 2, 1, 0]), 'a'), solid(at(box(2, 2, 2), [1 + gap / 2, 1, 0]), 'b')]).shapes;
+  const g04 = findGaps(two(0.4), 0.7);
+  ok(g04.length === 1 && near(g04[0].gap, 0.4) && near(g04[0].at[0], 0) && findGaps(two(0), 0.7).length === 0 && findGaps(two(1), 0.7).length === 0, `좁은 틈: 0.4 m는 잡고(${g04[0]?.gap} m), 붙은 것과 1 m는 안 잡음`);
+
+  // dressing at body height is reported, and a placed asset gets its collider in world space (scale 2, turned 90)
+  const dress = run([{ partId: 'bush', mat: 'bushLeaf', role: 'dress', pos: at(box(1.5, 1.2, 1.5), [3, 0.6, 3]) }]);
+  ok(dress.shapes.length === 0 && dress.passThrough.length === 1 && dress.passThrough[0].part === 'bush', '몸 높이의 꾸밈(dress)은 충돌체 없이 "보이는데 막지 않음"으로 알림');
+  const inst = run([], { instances: [{ partId: 'sc', asset: 'crate', variant: 1, pos: [10, 2, -4], yaw: 90, s: 2 }], assetMesh: () => ({ parts: [{ mat: 'plank', pos: applyMat(mat.t(1, 0.5, 0), box(1, 1, 0.5).pos) }] }) });
+  const cr = inst.shapes[0];
+  // local centre (1, 0) x 2, turned 90 degrees around +Y: X = c*x + s*z = 0, Z = -s*x + c*z = -2 -> world (10, -6); sizes 2 x 1 m swap with the turn
+  ok(inst.shapes.length === 1 && cr.kind === 'box' && near(cr.px, 10) && near(cr.pz, -6) && near(cr.y0, 2.3) && near(cr.y1, 3.8) && cr.src === 'instance' && cr.of === 'crate#1' && (() => { const c = Math.cos((cr.yaw_deg * Math.PI) / 180), s2 = Math.sin((cr.yaw_deg * Math.PI) / 180); return near(Math.abs(c * cr.hx) + Math.abs(s2 * cr.hz), 0.5) && near(Math.abs(s2 * cr.hx) + Math.abs(c * cr.hz), 1); })(), `놓인 에셋(2배, 90° 돌림)의 충돌체가 제자리에 (${cr?.px}, ${cr?.pz}), 높이 ${cr?.y0}~${cr?.y1} m`);
+
+  // real scenes: same result twice, checks unchanged in what they judge, files in the bake
+  const { loadUserParts } = await import('../src/scene/partsUser.mjs');
+  await loadUserParts('.');
+  const park = JSON.parse(fs.readFileSync('scenes/park.scene.json', 'utf8'));
+  const { sceneColliders } = await import('../src/scene/colliders.js');
+  const strip = (c) => JSON.stringify({ ...c, stats: { ...c.stats, ms: 0 } });
+  const bp = buildScene(park), c1 = sceneColliders(bp, prof, makeIndex(bp.pieces)), bp2 = buildScene(park), c2 = sceneColliders(bp2, prof, makeIndex(bp2.pieces));
+  const trees = buildScene(park).instances.filter((i) => i.partId.startsWith('trees_')).length;
+  ok(strip(c1) === strip(c2) && c1.shapes.filter((q) => q.src === 'instance' && q.kind === 'circle').length === trees, `공원 맵: 두 번 지어도 같고, 나무 ${trees}그루마다 줄기 원 하나 (전체 ${c1.stats.shapes}개, ${c1.stats.ms} ms)`);
+  ok(!c1.shapes.some((q) => q.part === 'grass_cover'), '풀·꽃(땅 덮개)은 충돌체가 없음');
+  const ck = runSceneChecks(park, prof), gi = ck.items.find((i) => i.id === 'gaps'), ui = ck.items.find((i) => i.id === 'uncollided');
+  ok(gi?.info && gi.pass && ui?.info && ui.value === c1.stats.passThrough && ck.total === ck.items.filter((i) => !i.info).length, `검사에 참고 값 두 개: 좁은 틈 ${gi?.value}곳, 보이는데 막지 않는 것 ${ui?.value}개 (판정 수 ${ck.total}는 그대로)`);
+  // a profile that judges gaps fails a map with a narrow gap between two rocks
+  {
+    const cal = JSON.parse(fs.readFileSync('scenes/caldera.scene.json', 'utf8')), bf = JSON.parse(fs.readFileSync('profiles/bonkfire.json', 'utf8'));
+    const free = runSceneChecks(cal, bf), strict = runSceneChecks(cal, { ...bf, gap: { judge: true } });
+    const g = strict.items.find((i) => i.id === 'gaps');
+    ok(free.ok && g.value > 0 && !g.pass && !strict.ok && g.points.length === g.value, `틈을 판정하는 프로필(gap.judge)이면 좁은 틈 ${g.value}곳이 실패로 잡힘 (칼데라 바위 사이)`);
+  }
+  const { writeBake } = await import('../src/bake/write.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mapsmith-col-'));
+  const w = writeBake(park, prof, dir);
+  const cj = JSON.parse(fs.readFileSync(path.join(dir, 'colliders.json'), 'utf8')), bj = JSON.parse(fs.readFileSync(path.join(dir, 'bundle.json'), 'utf8'));
+  ok(cj.shapes.length === c1.stats.shapes && bj.files.colliders === 'colliders.json' && bj.expect.colliders === cj.shapes.length && w.report.after.colliders === cj.shapes.length, `굽기에 colliders.json (${cj.shapes.length}개)이 들어가고 bundle.json이 가리킴`);
+  const noProf = writeBake({ ...park, profile: undefined }, null, fs.mkdtempSync(path.join(os.tmpdir(), 'mapsmith-col0-')));
+  ok(!('colliders.json' in noProf.files), '게임 프로필이 없는 장면은 colliders.json을 쓰지 않음');
+}
+
 console.log(`\n${n - fails}/${n} 통과`);
 process.exitCode = fails ? 1 : 0;

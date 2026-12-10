@@ -3,6 +3,7 @@
 //   <out>/props.glb        one mesh per (asset, variant, material, lod) at the origin
 //   <out>/instances.json   transforms per (asset, variant) + mesh names per lod
 //   <out>/collision.glb    collision:walk, collision:solid (no materials)
+//   <out>/colliders.json   simple colliders: turned boxes and circles at body height (when the scene has a game profile)
 //   <out>/baked_full.glb   LOD0 statics + instanced props as nodes (what the baked viewer and engines see as "the map")
 //   <out>/palette.png, markers.json, bake.json (report), scene.json (the source scene)
 //   <out>/look.js, textures.js, lavashader.js, look.json  the screen effects: the editor's own three.js code + this map's values
@@ -51,6 +52,15 @@ export function writeBake(scene, profile, outDir, opts = {}) {
   put('instances.json', JSON.stringify({ units: 'm, Y up (glTF axes)', yaw: 'degrees around +Y', instances: inst }, null, 1));
 
   put('collision.glb', writeGlb({ meshes: b.collision.map((c) => ({ name: c.name, pos: c.pos, noMaterial: true, extras: { role: c.role, collision: true } })), sceneName: `${b.scene.name}_collision` }));
+
+  if (b.colliders) {
+    const { stats, ...c } = b.colliders, { ms, ...counts } = stats;
+    put('colliders.json', JSON.stringify({
+      units: 'm, Y up (glTF axes)', yaw: 'degrees around +Y, same as instances.json',
+      note: '몸 높이(band_m: 바닥에서 턱 높이 ~ 캡슐 키)에 걸리는 것의 발자국입니다. box: 가운데 px,pz · 반 크기 hx,hz · yaw_deg. circle: 가운데 px,pz · 반지름 r. y0~y1은 막는 높이. left는 상자·원으로 못 나타내 메시 충돌(collision.glb)만 있는 덩어리, passThrough는 보이지만 막지 않는 꾸밈입니다. 읽는 법: docs/BUNDLE.md',
+      profile: b.report.profile, ...c, counts,
+    }, null, 1));
+  }
 
   // full LOD0 map: statics + every prop instance as a node pointing at its LOD0 mesh
   const full = [...staticMeshes(0), ...propMeshes.filter((m) => m.extras.lod === 0)];
@@ -105,7 +115,7 @@ function makeBundle(b, report, inst, texNames = []) {
     units: 'm', axes: { up: '+Y', handedness: 'right', note: 'glTF 축 그대로. 언리얼 5.4 glTF 가져오기: (x, y, z) m → (x, z, y) × 100 cm, 세로축 회전은 부호가 바뀜 (2026-11-30 측정, docs/BUNDLE.md)' },
     files: {
       lods: Array.from({ length: lodCount }, (_, l) => ({ file: `map_lod${l}.glb`, cell_m: report.settings.lodCells[l], tris: b.statics.reduce((s, st) => s + st.lods[l].tris, 0) })),
-      textures: texNames.map((t) => `textures/${t}.png`), props: 'props.glb', instances: 'instances.json', collision: 'collision.glb', full: 'baked_full.glb', palette: 'palette.png', markers: 'markers.json', look: LOOK, scene: 'scene.json', report: 'bake.json',
+      textures: texNames.map((t) => `textures/${t}.png`), props: 'props.glb', instances: 'instances.json', collision: 'collision.glb', ...(b.colliders ? { colliders: 'colliders.json' } : {}), full: 'baked_full.glb', palette: 'palette.png', markers: 'markers.json', look: LOOK, scene: 'scene.json', report: 'bake.json',
     },
     statics: b.statics.map((s) => ({ name: s.name, bounds_m: (() => { const bx = box(); const p = s.lods[0].pos; for (let i = 0; i < p.length; i += 3) grow(bx, p[i], p[i + 1], p[i + 2]); return r3(bx); })(), role: s.role, mat: s.mat, glow: s.glow, vertexColor: s.vertexColor, parts: s.parts, trisPerLod: s.lods.map((l) => l.tris) })),
     instanceGroups: inst.map((k) => ({ asset: k.asset, gen: k.gen, variant: k.variant, count: k.transforms.length, meshes: k.meshes.lod0.length })),
@@ -116,6 +126,7 @@ function makeBundle(b, report, inst, texNames = []) {
       staticMeshes: b.statics.length, instanceGroups: inst.length, instances: inst.reduce((s, k) => s + k.transforms.length, 0),
       trisPerLodStatic: Array.from({ length: lodCount }, (_, l) => b.statics.reduce((s, st) => s + st.lods[l].tris, 0)),
       collisionTris: b.collision.reduce((s, c) => s + c.tris, 0),
+      ...(b.colliders ? { colliders: b.colliders.stats.shapes } : {}),
       staticBounds_m: r3(statics), instanceBounds_m: r3(placed),
       standSamples_m: b.standSamples,
       standTolerance_m: report.settings.collisionTolerance,

@@ -216,7 +216,7 @@ server.registerTool('scene_render', {
 }, wrap(async ({ views, select }) => ({ content: await renderImages(views, select) })));
 
 server.registerTool('scene_check', {
-  description: '장면의 맵 모양을 게임 프로필(profiles/<이름>.json) 기준으로 잽니다: 걷는 면 경사, 다리 위 둘 나란히, 스폰 자리, 떨어지는 곳 아래 바닥 없음, 삼각형 예산. 지은 메시를 직접 재며, 실패한 부품과 위치를 알려 줍니다. 에디터에서는 빨간 외곽선·점으로 보입니다.',
+  description: '장면의 맵 모양을 게임 프로필(profiles/<이름>.json) 기준으로 잽니다: 걷는 면 경사, 다리 위 둘 나란히, 스폰 자리, 떨어지는 곳 아래 바닥 없음, 삼각형 예산. 참고 값으로 몸이 못 지나가는 좁은 틈(gaps)과 몸 높이에 보이는데 막지 않는 것(uncollided)도 알려 줍니다. 지은 메시를 직접 재며, 실패한 부품과 위치를 알려 줍니다. 에디터에서는 빨간 외곽선·점으로 보입니다.',
   inputSchema: {},
 }, wrap(async () => { const c = await api('/api/scene/check'); return text([...checkLines(c), `검사 ${c.ms} ms`, c.points.length ? `문제 위치(일부): ${JSON.stringify(c.points.slice(0, 6))}` : ''].filter(Boolean).join(NL)); }));
 
@@ -261,7 +261,7 @@ server.registerTool('scene_select', {
 }, wrap(async ({ id }) => text(await api('/api/scene/select', { id: id || null }))));
 
 server.registerTool('scene_bake', {
-  description: '지금 장면을 게임에 넣을 맵 파일로 굽습니다 (exports/<이름>/bake/): 재질별로 합친 정적 메시 LOD 3단계(map_lod0~2.glb), 같은 나무·바위는 한 번만 두고 위치 목록으로(props.glb + instances.json), 단순화한 콜리전(collision.glb, 걸어서 닿는 곳만), 색 팔레트, 자리 표시(markers.json). 결과에 그리기 호출·삼각형 수 전후와 "콜리전이 보이는 면과 맞는지" 판정이 붙어 옵니다. 빛 굽기는 엔진이 합니다.',
+  description: '지금 장면을 게임에 넣을 맵 파일로 굽습니다 (exports/<이름>/bake/): 재질별로 합친 정적 메시 LOD 3단계(map_lod0~2.glb), 같은 나무·바위는 한 번만 두고 위치 목록으로(props.glb + instances.json), 단순화한 콜리전(collision.glb, 걸어서 닿는 곳만), 상자·원 단순 충돌체(colliders.json, 나무·바위·집 포함), 색 팔레트, 자리 표시(markers.json). 결과에 그리기 호출·삼각형 수 전후와 "콜리전이 보이는 면과 맞는지" 판정이 붙어 옵니다. 빛 굽기는 엔진이 합니다.',
   inputSchema: {},
 }, wrap(async () => {
   const r = await api('/api/scene/bake', {});

@@ -261,7 +261,7 @@ server.registerTool("scene_patch", {
 const sceneCheckShape = { ...sceneSource };
 server.registerTool("scene_check", {
   title: "맵 모양 검사",
-  description: "장면을 게임 프로필(profiles/) 기준으로 재서 checks.json을 씁니다: 걷는 면 경사, 다리 위 둘 나란히, 스폰 자리, 떨어지는 곳 아래 바닥 없음, 삼각형 예산. 판정이 실패여도 작업은 done이고 결과는 ok 칸에 있습니다. 돈이 들지 않습니다.",
+  description: "장면을 게임 프로필(profiles/) 기준으로 재서 checks.json을 씁니다: 걷는 면 경사, 다리 위 둘 나란히, 스폰 자리, 떨어지는 곳 아래 바닥 없음, 삼각형 예산. 참고 값으로 몸이 못 지나가는 좁은 틈(gaps)과 몸 높이에 보이는데 막지 않는 것(uncollided)도 적습니다. 판정이 실패여도 작업은 done이고 결과는 ok 칸에 있습니다. 돈이 들지 않습니다.",
   inputSchema: sceneCheckShape,
 }, (args, extra) => runJob({ tool: "scene_check", args, extra: extra as unknown as Extra, paid: false, schema: z.object(sceneCheckShape) }, async (job) => {
   const scene = await loadScene(args);
@@ -295,7 +295,7 @@ server.registerTool("scene_render", {
 const sceneBakeShape = { ...sceneSource };
 server.registerTool("scene_bake", {
   title: "맵 굽기",
-  description: "장면을 게임에 넣을 맵 파일로 굽습니다: 재질별로 합친 정적 메시 LOD 3단계(map_lod0~2.glb), 같은 나무·바위는 한 번만 두고 위치 목록으로(props.glb + instances.json), 걸어서 닿는 곳만 남긴 콜리전(collision.glb), 색 팔레트(palette.png), 자리 표시(markers.json), 전후 수치(bake.json). 빛 굽기는 엔진이 합니다. 돈이 들지 않습니다.",
+  description: "장면을 게임에 넣을 맵 파일로 굽습니다: 재질별로 합친 정적 메시 LOD 3단계(map_lod0~2.glb), 같은 나무·바위는 한 번만 두고 위치 목록으로(props.glb + instances.json), 걸어서 닿는 곳만 남긴 콜리전(collision.glb), 상자·원 단순 충돌체(colliders.json, 나무·바위·집 포함), 색 팔레트(palette.png), 자리 표시(markers.json), 전후 수치(bake.json). 빛 굽기는 엔진이 합니다. 돈이 들지 않습니다.",
   inputSchema: sceneBakeShape,
 }, (args, extra) => runJob({ tool: "scene_bake", args, extra: extra as unknown as Extra, paid: false, schema: z.object(sceneBakeShape) }, async (job) => {
   const scene = await loadScene(args);

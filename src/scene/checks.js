@@ -3,6 +3,7 @@
 // Each item: { id, label, value, unit, limit, pass, info?, parts: [ids with problems], points: [[x,y,z] problem spots] }
 import { buildScene } from './scene.js';
 import { checkAsset } from './assets/registry.js';
+import { sceneColliders, findGaps } from './colliders.js';
 
 const DEG = 180 / Math.PI;
 
@@ -197,6 +198,17 @@ export function runSceneChecks(input, profile, built = null) {
     add({ id: 'tris', label: '삼각형 (내보낼 것)', value: tris, unit: '개', limit: `≤ ${P.budget.tris}`, pass: tris <= P.budget.tris });
   }
 
+  // 8. simple colliders (boxes and circles at body height): gaps a body cannot pass, and things you see but walk through.
+  //    Information unless the profile says gap.judge (a forest is full of narrow gaps; a street should have none).
+  const col = sceneColliders(built, P, idx);
+  {
+    const body = 2 * cap.radius, gaps = findGaps(col.shapes, body), judge = !!P.gap?.judge;
+    const st = col.stats;
+    add({ id: 'gaps', label: `몸이 못 지나가는 좁은 틈${judge ? '' : ' (참고)'}`, value: gaps.length, unit: '곳', limit: `틈 ${body} m 이상이거나 막힘`, pass: judge ? gaps.length === 0 : true, ...(judge ? {} : { info: true }), parts: [...new Set(gaps.flatMap((g) => g.parts))], points: gaps.map((g) => g.at), detail: `단순 충돌체 ${st.shapes}개(상자 ${st.boxes}, 원 ${st.circles}) 사이를 잼${gaps.length ? ` · 가장 좁은 틈 ${Math.min(...gaps.map((g) => g.gap))} m` : ''}${st.left ? ` · 상자·원으로 못 나타낸 막는 덩어리 ${st.left}개는 메시 충돌만 있음` : ''}${st.loose ? ` · 모양이 헐거운 것 ${st.loose}개` : ''}` });
+    const pt3 = col.passThrough;
+    add({ id: 'uncollided', label: '몸 높이에 보이는데 막지 않는 것 (참고)', value: pt3.length, unit: '개', limit: '일부러 그런 것만', pass: true, info: true, parts: [...new Set(pt3.map((q) => q.part))], points: pt3.slice(0, 40).map((q) => [q.at[0], q.y0, q.at[1]]), detail: pt3.length ? '꾸밈(dress) 역할이라 충돌이 없습니다. 덤불처럼 지나가도 되는 것이면 그대로 둡니다.' : '없음' });
+  }
+
   const judged = items.filter((i) => !i.info);
-  return { profile: P.name, ok: judged.every((i) => i.pass), passed: judged.filter((i) => i.pass).length, total: judged.length, items, ms: globalThis.performance ? +(performance.now() - t0).toFixed(1) : 0, collidableTris: idx.triCount };
+  return { profile: P.name, ok: judged.every((i) => i.pass), passed: judged.filter((i) => i.pass).length, total: judged.length, items, ms: globalThis.performance ? +(performance.now() - t0).toFixed(1) : 0, collidableTris: idx.triCount, colliders: col.stats };
 }

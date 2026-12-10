@@ -4,6 +4,7 @@
 import { buildScene } from '../scene/scene.js';
 import { buildAsset } from '../scene/assets/registry.js';
 import { makeIndex } from '../scene/checks.js';
+import { sceneColliders } from '../scene/colliders.js';
 import { STYLES, hexToRgb, styleOf, bakeColor, isGlow } from '../scene/style.js';
 import { weld, cluster, soup, soupCol, bounds } from './mesh.js';
 
@@ -175,6 +176,10 @@ export function bakeScene(input, profile, opts = {}) {
   const sampleN = 64, standSamples = standing.length <= sampleN ? standing : Array.from({ length: sampleN }, (_, k) => standing[Math.floor(((k + 0.5) * standing.length) / sampleN)]);
   const collisionMatch = { probes, holes, maxDevM: +maxDev.toFixed(3), meanDevM: probes ? +(sumDev / Math.max(1, probes - holes)).toFixed(4) : 0, tolerance: B.collisionTolerance, pass: holes === 0 && maxDev <= B.collisionTolerance, worst };
 
+  // 4b. simple colliders: boxes and circles at body height, for games without mesh collision. Placed assets
+  //     (trees, rocks, houses) are not in the collision mesh at all, so this is their only collision.
+  const colliders = profile?.capsule ? sceneColliders(built, profile, makeIndex(exported)) : null;
+
   // 5. palette
   const mats = [...new Set([...statics.filter((s) => !s.vertexColor).map((s) => s.mat), ...[...kit.values()].flatMap((k) => k.meshes.map((m) => m.mat))])].sort();
   const palette = makePalette(style, mats);
@@ -194,10 +199,11 @@ export function bakeScene(input, profile, opts = {}) {
     collisionDroppedTris: dropped,
     paletteBytes: palette.width * palette.height * 4,
     materials: mats.length,
+    ...(colliders ? { colliders: colliders.stats.shapes } : {}),
   };
   return {
     scene, hash: built.hash,
-    statics, kit: [...kit.values()], collision, palette, markers: outMarkers, standSamples, style,
+    statics, kit: [...kit.values()], collision, colliders, palette, markers: outMarkers, standSamples, style,
     report: { scene: scene.name, hash: built.hash, profile: profile?.name || null, settings: B, before, after, collisionMatch, ms: +(now() - t0).toFixed(1) },
   };
 }

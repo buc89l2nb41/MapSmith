@@ -23,6 +23,7 @@ console.log(`${scene.name} 베이크 ${r.report.ms} ms (파일 쓰기 포함 ${r
 console.log(`  그리기 호출  ${B.drawCalls} → ${A.drawCalls}  (메시 ${B.meshes} → 정적 ${A.staticMeshes} + 인스턴스 묶음 ${A.instanceGroups}, 인스턴스 ${A.instances}개)`);
 console.log(`  삼각형 LOD  ${A.trisPerLod.join(' / ')}  (베이크 전 ${B.tris})`);
 console.log(`  콜리전      ${A.collisionTris} 삼각형 (도달 못 하는 ${A.collisionDroppedTris}개 뺌) · 보이는 면과 차이 최대 ${C.maxDevM} m, 구멍 ${C.holes} (${C.probes}곳) → ${C.pass ? '통과' : '실패'}`);
+if (r.report.after.colliders != null) console.log(`  단순 충돌체  ${r.report.after.colliders}개 (상자·원, colliders.json)`);
 console.log(`  팔레트      ${r.report.after.materials}개 재질, ${A.paletteBytes} B`);
 for (const [f, n] of Object.entries(r.files)) console.log(`  ${f.padEnd(16)} ${(n / 1024).toFixed(1)} KB`);
 process.exitCode = C.pass ? 0 : 2;

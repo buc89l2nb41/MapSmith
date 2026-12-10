@@ -210,6 +210,7 @@ scene.parts  = [ { part: 'scatter', params: { asset: 'burnt_tree', count, rMin, 
 에디터의 장면(부품마다 메시 하나)을 게임에 넣기 좋은 파일로 굳힙니다. 같은 장면이면 같은 결과입니다. 빛 굽기는 엔진이 합니다.
 
 - 코드: `src/bake/bake.js`(순수 JS, 계산), `mesh.js`(꼭짓점 합치기 `weld`, 꼭짓점 묶기 단순화 `cluster`), `gltf.js`(GLB 쓰기), `write.mjs`(Node, 파일 쓰기).
+- 단순 충돌체(`src/scene/colliders.js`, 순수 JS): 조각(삼각형 + 역할)을 몸 높이 띠로 잘라 이어진 덩어리마다 가장 꼭 맞는 상자와 원을 구하고, 단면을 여러 높이에서 찍어 그 모양이 실제로 차 있는지(`cover`) 잽니다. 차 있지 않으면 고정 메시는 `left`(메시 충돌만), 반복 오브젝트는 `loose` 표시로 씁니다. 굽기는 `colliders.json`으로 쓰고, 맵 검사는 같은 결과로 `gaps`(몸이 못 지나가는 좁은 틈)와 `uncollided`(보이는데 막지 않는 것)를 참고 값으로 냅니다. 프로필에 `gap: { judge: true }`가 있으면 좁은 틈을 판정합니다. 읽는 법은 `docs/BUNDLE.md`.
 - 값: 게임 프로필의 `bake` 칸 (`profiles/bonkfire.json`). `lodCells` 정적 메시 LOD 칸 크기(m), `assetLodRel` 에셋 LOD 칸(에셋 크기에 대한 비율), `lodFeatureRel` 부품 가장 얇은 쪽에 대한 칸 상한 비율(0.5), `collisionCell`·`collisionCellSolid` 콜리전 단순화 칸, `collisionMargin` 걷는 면 둘레 여유, `collisionTolerance` 콜리전-보이는 면 허용 차이, `probeStep` 비교 간격.
 - 순서:
   1. 정적 메시: 흩뿌림이 아닌 조각을 `역할|재질|꼭짓점색 여부`로 묶음. LOD는 부품마다 따로 단순화해 이어 붙임(얇은 판자·기둥이 큰 칸에 무너지지 않게).
