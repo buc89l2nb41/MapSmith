@@ -293,10 +293,13 @@ function out(s, sc, px, pz, yaw, y0, y1, extra) {
   return { kind: 'box', ...base, yaw_deg: +y.toFixed(2), hx: r3(s.hx * sc), hz: r3(s.hz * sc), y0: r3(y0), y1: r3(y1), ...extra };
 }
 
+// parts whose pieces are copies of placed assets (they are instances, not fixed meshes)
+export const placedParts = (built) => new Set([...built.scene.parts.filter((p) => p.part === 'scatter' || p.part === 'groundCover').map((p) => p.id), ...built.instances.map((i) => i.partId)]);
+
 // Colliders of a built scene (buildScene result). idx: makeIndex(pieces) from checks.js.
 export function sceneColliders(built, profile, idx, opts = {}) {
   const { scene, pieces, instances } = built;
-  const placed = new Set([...scene.parts.filter((p) => p.part === 'scatter' || p.part === 'groundCover').map((p) => p.id), ...instances.map((i) => i.partId)]);
+  const placed = placedParts(built);
   const cover = new Set(scene.parts.filter((p) => p.part === 'groundCover').map((p) => p.id)); // grass and flowers: never in the way
   return buildColliders({
     statics: pieces.filter((pc) => !placed.has(pc.partId)),

@@ -261,7 +261,7 @@ server.registerTool("scene_patch", {
 const sceneCheckShape = { ...sceneSource };
 server.registerTool("scene_check", {
   title: "맵 모양 검사",
-  description: "장면을 게임 프로필(profiles/) 기준으로 재서 checks.json을 씁니다: 걷는 면 경사, 다리 위 둘 나란히, 스폰 자리, 떨어지는 곳 아래 바닥 없음, 삼각형 예산. 참고 값으로 몸이 못 지나가는 좁은 틈(gaps)과 몸 높이에 보이는데 막지 않는 것(uncollided)도 적습니다. 판정이 실패여도 작업은 done이고 결과는 ok 칸에 있습니다. 돈이 들지 않습니다.",
+  description: "장면을 게임 프로필(profiles/) 기준으로 재서 checks.json을 씁니다: 걷는 면 경사, 다리 위 둘 나란히, 스폰 자리, 떨어지는 곳 아래 바닥 없음, 삼각형 예산. 프로필이 끝이 막힌 맵(edge.mode blocked)이면 맵 끝이 보이는 것으로 막혔는지(edge_closed)도 잽니다. 참고 값으로 몸이 못 지나가는 좁은 틈(gaps)과 몸 높이에 보이는데 막지 않는 것(uncollided)도 적습니다. 판정이 실패여도 작업은 done이고 결과는 ok 칸에 있습니다. 돈이 들지 않습니다.",
   inputSchema: sceneCheckShape,
 }, (args, extra) => runJob({ tool: "scene_check", args, extra: extra as unknown as Extra, paid: false, schema: z.object(sceneCheckShape) }, async (job) => {
   const scene = await loadScene(args);

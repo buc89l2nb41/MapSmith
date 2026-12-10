@@ -216,7 +216,7 @@ server.registerTool('scene_render', {
 }, wrap(async ({ views, select }) => ({ content: await renderImages(views, select) })));
 
 server.registerTool('scene_check', {
-  description: '장면의 맵 모양을 게임 프로필(profiles/<이름>.json) 기준으로 잽니다: 걷는 면 경사, 다리 위 둘 나란히, 스폰 자리, 떨어지는 곳 아래 바닥 없음, 삼각형 예산. 참고 값으로 몸이 못 지나가는 좁은 틈(gaps)과 몸 높이에 보이는데 막지 않는 것(uncollided)도 알려 줍니다. 지은 메시를 직접 재며, 실패한 부품과 위치를 알려 줍니다. 에디터에서는 빨간 외곽선·점으로 보입니다.',
+  description: '장면의 맵 모양을 게임 프로필(profiles/<이름>.json) 기준으로 잽니다: 걷는 면 경사, 다리 위 둘 나란히, 스폰 자리, 떨어지는 곳 아래 바닥 없음, 삼각형 예산. 프로필이 끝이 막힌 맵(edge.mode blocked)이면 맵 끝이 보이는 것으로 막혔는지(edge_closed)도 잽니다. 참고 값으로 몸이 못 지나가는 좁은 틈(gaps)과 몸 높이에 보이는데 막지 않는 것(uncollided)도 알려 줍니다. 지은 메시를 직접 재며, 실패한 부품과 위치를 알려 줍니다. 에디터에서는 빨간 외곽선·점으로 보입니다.',
   inputSchema: {},
 }, wrap(async () => { const c = await api('/api/scene/check'); return text([...checkLines(c), `검사 ${c.ms} ms`, c.points.length ? `문제 위치(일부): ${JSON.stringify(c.points.slice(0, 6))}` : ''].filter(Boolean).join(NL)); }));
 

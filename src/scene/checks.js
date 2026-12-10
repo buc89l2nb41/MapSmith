@@ -4,6 +4,7 @@
 import { buildScene } from './scene.js';
 import { checkAsset } from './assets/registry.js';
 import { sceneColliders, findGaps } from './colliders.js';
+import { findOpenEdges } from './edges.js';
 
 const DEG = 180 / Math.PI;
 
@@ -207,6 +208,12 @@ export function runSceneChecks(input, profile, built = null) {
     add({ id: 'gaps', label: `몸이 못 지나가는 좁은 틈${judge ? '' : ' (참고)'}`, value: gaps.length, unit: '곳', limit: `틈 ${body} m 이상이거나 막힘`, pass: judge ? gaps.length === 0 : true, ...(judge ? {} : { info: true }), parts: [...new Set(gaps.flatMap((g) => g.parts))], points: gaps.map((g) => g.at), detail: `단순 충돌체 ${st.shapes}개(상자 ${st.boxes}, 원 ${st.circles}) 사이를 잼${gaps.length ? ` · 가장 좁은 틈 ${Math.min(...gaps.map((g) => g.gap))} m` : ''}${st.left ? ` · 상자·원으로 못 나타낸 막는 덩어리 ${st.left}개는 메시 충돌만 있음` : ''}${st.loose ? ` · 모양이 헐거운 것 ${st.loose}개` : ''}` });
     const pt3 = col.passThrough;
     add({ id: 'uncollided', label: '몸 높이에 보이는데 막지 않는 것 (참고)', value: pt3.length, unit: '개', limit: '일부러 그런 것만', pass: true, info: true, parts: [...new Set(pt3.map((q) => q.part))], points: pt3.slice(0, 40).map((q) => [q.at[0], q.y0, q.at[1]]), detail: pt3.length ? '꾸밈(dress) 역할이라 충돌이 없습니다. 덤불처럼 지나가도 되는 것이면 그대로 둡니다.' : '없음' });
+  }
+
+  // 9. maps you walk around in (profile.edge.mode 'blocked'): the end of the floor is closed by something you can see
+  if (P.edge?.mode === 'blocked') {
+    const e = findOpenEdges(built, P, idx, col.shapes);
+    add({ id: 'edge_closed', label: '맵 끝이 보이는 것으로 막힘', value: e.closed, unit: `/${e.ends}`, limit: '전부', pass: e.open.length === 0, parts: [...new Set(e.open.map((o) => o.part))], points: e.open.slice(0, 300).map((o) => o.at), detail: `걷는 면이 끝나는 곳 ${e.ends}곳(간격 ${e.step} m)을 몸 높이에서 잼 · 열린 곳 ${e.open.length}${e.seenOnly ? ` (그중 ${e.seenOnly}곳은 꾸밈만 있어 보이지만 지나감)` : ''}${e.open.length ? ' · 열린 곳은 게임이 보이지 않는 벽을 세우거나 플레이어가 밖으로 나갑니다. 담·울타리·절벽·촘촘한 나무처럼 막는 것을 세웁니다' : ''}` });
   }
 
   const judged = items.filter((i) => !i.info);

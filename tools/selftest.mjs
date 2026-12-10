@@ -575,5 +575,52 @@ console.log('\n[단순 충돌체 (M1)]');
   ok(!('colliders.json' in noProf.files), '게임 프로필이 없는 장면은 colliders.json을 쓰지 않음');
 }
 
+console.log('\n[맵 끝 검사 (M2)]');
+{
+  const { findOpenEdges } = await import('../src/scene/edges.js');
+  const { buildColliders } = await import('../src/scene/colliders.js');
+  const { box, cylinder, mat, applyMat } = await import('../src/scene/geom.js');
+  const { runSceneChecks, makeIndex } = await import('../src/scene/checks.js');
+  const prof = JSON.parse(fs.readFileSync('profiles/walker_closed.json', 'utf8'));
+  const at = (piece, t) => new Float32Array(applyMat(mat.t(...t), piece.pos));
+  const floor = (x0, z0, x1, z1, y = 0, partId = 'floor') => ({ partId, mat: 'grass', role: 'walk', pos: new Float32Array([x0, y, z0, x0, y, z1, x1, y, z1, x0, y, z0, x1, y, z1, x1, y, z0]) });
+  const wall = (cx, cz, w, d, h = 2, y = 0, role = 'solid') => ({ partId: 'wall', mat: 'stone', role, pos: at(box(w, h, d), [cx, y + h / 2, cz]) });
+  const around = (h, y, role) => [wall(0, -10.4, 21.6, 0.3, h, y, role), wall(0, 10.4, 21.6, 0.3, h, y, role), wall(-10.4, 0, 0.3, 21.6, h, y, role), wall(10.4, 0, 0.3, 21.6, h, y, role)];
+  const run = (pieces, instances = [], assetMesh = null) => {
+    const built = { scene: { parts: [] }, pieces, instances }, idx = makeIndex(pieces);
+    const col = buildColliders({ statics: pieces, instances, assetMesh, floorAt: (x, yt, z, yb) => { const h = idx.hitsDown(x, yt, z, yb).find((q) => q.piece.role === 'walk'); return h ? h.y : null; } }, prof);
+    return findOpenEdges(built, prof, idx, col.shapes);
+  };
+  const base = floor(-10, -10, 10, 10);
+  const bare = run([base]);
+  ok(bare.ends === 84 && bare.open.length === 84 && bare.closed === 0, `빈 바닥 20 × 20 m: 끝 ${bare.ends}곳이 모두 열림`);
+  const walled = run([base, ...around(2, 0, 'solid')]);
+  ok(walled.ends === 84 && walled.open.length === 0, `담을 두르면 열린 곳 ${walled.open.length} (${walled.closed}/${walled.ends} 막힘)`);
+  // a 3 m opening in the north wall
+  const gap = run([base, wall(-6.4, -10.4, 8.8, 0.3), wall(6.4, -10.4, 8.8, 0.3), ...around(2, 0, 'solid').slice(1)]);
+  ok(gap.open.length >= 2 && gap.open.length <= 4 && gap.open.every((o) => Math.abs(o.at[0]) <= 2 && o.at[2] < -10), `담에 3 m 구멍: 그 자리 ${gap.open.length}곳만 열림 (x ${gap.open.map((o) => o.at[0]).join(', ')})`);
+  ok(run([base, ...around(0.2, 0, 'solid')]).open.length === 84 && run([base, ...around(0.5, 2.5, 'solid')]).open.length === 84, '넘어가는 턱(0.2 m)과 머리 위에만 있는 것은 막지 않음');
+  ok(run([base, ...around(0.8, 0, 'solid')]).open.length === 0, '무릎 높이 담(0.8 m)은 막음');
+  const dressed = run([base, ...around(2, 0, 'dress')]);
+  ok(dressed.open.length === 84 && dressed.seenOnly === 84 && dressed.open.every((o) => o.seen), `꾸밈(dress) 담은 보이지만 지나감: 열린 곳 ${dressed.open.length}, 모두 "보이지만 지나감"`);
+  // a hedge of placed assets (colliders only, no mesh collision) closes its side; the others stay open
+  const hedge = Array.from({ length: 23 }, (_, k) => ({ partId: 'hedge', asset: 'bush', variant: 1, pos: [-11 + k, 0, -10.5], yaw: 0, s: 1 }));
+  const hedged = run([base], hedge, () => ({ parts: [{ mat: 'bushLeaf', pos: applyMat(mat.t(0, 0.75, 0), cylinder(0.6, 0.6, 1.5, 10).pos) }] }));
+  ok(hedged.open.length === 61 && !hedged.open.some((o) => o.at[2] < -10), `놓인 에셋 울타리(충돌체 원)는 그쪽 끝을 막음 (열린 곳 ${hedged.open.length} = 나머지 세 쪽 63 − 울타리 끝이 가린 모서리 2)`);
+  // a 1 m drop onto more floor is not the end of the map; a walkable slope is not either
+  const lower = run([base, floor(10, -10, 20, 10, -1, 'lower'), ...around(2, 0, 'solid').slice(0, 3), wall(20.4, 0, 0.3, 21.6, 2, -1), wall(15, -10.4, 10.8, 0.3, 2, -1), wall(15, 10.4, 10.8, 0.3, 2, -1)]);
+  ok(lower.open.length === 0 && lower.ends > 84, `1 m 아래 바닥으로 내려가는 곳은 맵 끝이 아님 (열린 곳 ${lower.open.length})`);
+  const ramp = { partId: 'ramp', mat: 'grass', role: 'walk', pos: new Float32Array([10, 0, -10, 10, 0, 10, 20, 5, 10, 10, 0, -10, 20, 5, 10, 20, 5, -10]) }; // 26.6 degrees
+  const ramped = run([base, ramp]);
+  ok(!ramped.open.some((o) => o.at[0] > 9 && o.at[0] < 11 && Math.abs(o.at[2]) < 9), '걸을 수 있는 비탈로 이어지는 곳은 맵 끝이 아님');
+
+  // in the checks: only profiles with edge.mode 'blocked' get the item
+  const park = JSON.parse(fs.readFileSync('scenes/park.scene.json', 'utf8'));
+  const walker = JSON.parse(fs.readFileSync('profiles/walker.json', 'utf8')), bonk = JSON.parse(fs.readFileSync('profiles/bonkfire.json', 'utf8'));
+  const open = runSceneChecks(park, prof), e = open.items.find((i) => i.id === 'edge_closed');
+  ok(e && !e.pass && !open.ok && e.parts.includes('lawn') && e.points.length > 0, `울타리 없는 공원 맵 + 끝이 막혀야 하는 프로필: 실패 (${e?.value}${e?.unit}, 문제 부품 ${e?.parts.join(', ')})`);
+  ok(!runSceneChecks(park, walker).items.some((i) => i.id === 'edge_closed') && runSceneChecks(park, walker).ok && !runSceneChecks(JSON.parse(fs.readFileSync('scenes/caldera.scene.json', 'utf8')), bonk).items.some((i) => i.id === 'edge_closed'), '끝 처리 방식을 적지 않은 프로필(walker, bonkfire)은 이 검사가 없고 판정이 그대로');
+}
+
 console.log(`\n${n - fails}/${n} 통과`);
 process.exitCode = fails ? 1 : 0;
