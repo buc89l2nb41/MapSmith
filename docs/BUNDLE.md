@@ -12,7 +12,7 @@ MapSmith는 게임 저장소의 원래 파일을 고치지 않습니다(사람�
 | `instances.json` | `에셋#변형`마다 위치(m)·세로축 회전(도)·크기 | 위 메시를 이 위치에 배치 |
 | `collision.glb` | `collision:walk`(걷는 면), `collision:solid`(막는 면). 플레이어가 닿는 곳만, 단순화됨 | 보이지 않게, 복잡한 충돌을 단순 충돌로 사용 |
 | `colliders.json` | 단순 충돌체: 돌린 상자와 원(몸 높이에 걸리는 것의 발자국). 나무·바위·집 같은 반복 오브젝트는 `collision.glb`에 없고 여기에만 있음 | 메시 충돌을 쓰지 않는 게임은 이것으로 벽을 막음. 쓰는 게임은 반복 오브젝트 충돌로 더함 |
-| `palette.png` | 재질 색 칸(8×8 픽셀씩). 모든 메시 UV가 자기 칸을 가리킴 | 최근접 필터, 밉맵 없음 |
+| `palette.png` | 재질 색 칸(8×8 픽셀씩). 모든 메시 UV(`TEXCOORD_0`)가 자기 칸을 가리킴 | 최근접 필터, 밉맵 없음 |
 | `markers.json` | 이름과 위치만 있는 자리 표시(분화구 중심, 림 높이, 용암 면, 곶 끝, 스폰 등) | 게임 로직이 위치를 읽어 씀. 동작은 게임이 정함 |
 | `look.js`, `textures.js`, `lavashader.js`, `look.json` | 화면 효과: 에디터가 쓰는 three.js 코드 그대로 + 이 맵의 값(빛·안개·하늘·질감·용암·빛 번짐·불티) | three.js 게임은 불러서 씀(아래). 다른 엔진은 `look.json`의 값만 참고 |
 | `baked_full.glb` | LOD0 + 인스턴스를 노드로 다 넣은 파일 | 눈으로 확인할 때만 |
@@ -36,8 +36,21 @@ MapSmith는 게임 저장소의 원래 파일을 고치지 않습니다(사람�
 - `left[]`: 상자·원으로 나타낼 수 없는 막는 덩어리(고리 모양 담, ㄱ자 덩어리, 기운 판자)입니다. `collision.glb`에만 있습니다. 메시 충돌을 쓰지 않는 게임은 이 목록을 보고 직접 정합니다.
 - `passThrough[]`: 몸 높이에 보이지만 꾸밈(`dress`)이라 막지 않는 것(덤불 등)입니다.
 - 바닥(걷는 면)은 여기 없습니다. `collision.glb`의 `collision:walk`를 씁니다.
-- MapSmith로 만들지 않은 맵도 같은 파일을 받을 수 있습니다: `node tools/glb-check.mjs <맵.glb> <규칙.json>` (플러그인 도구 `glb_check`). 이때 `part`는 GLB의 노드 이름입니다.
+- MapSmith로 만들지 않은 맵도 같은 파일을 받을 수 있습니다: `node tools/glb-check.mjs <맵.glb> <규칙.json>` (플러그인 도구 `glb_check`). 이때 `part`는 GLB의 노드 이름이고, 좌표는 **GLB 뿌리(scene) 좌표 틀**입니다. 노드 변환은 모두 적용했지만, 게임이 불러온 GLB를 다시 옮기거나 돌리면(`scene.position` 등) 그 변환을 결과에 똑같이 해야 합니다.
 - 값(프로필의 `colliders` 칸으로 바꿈): `minCover` 0.75, `minSide` 0.1 m, `minHeight` 0.1 m, `overhead` 0.5(띠 아래쪽 절반보다 위에서 시작하는 것은 머리 위로 보고 뺌).
+
+## 월드 좌표 박스 UV (두 번째 UV, 고를 때만)
+굽기에 `worldUV`를 주면 메시마다 두 번째 UV(`TEXCOORD_1`)가 붙습니다. 첫 번째 UV(`TEXCOORD_0`, 팔레트 칸)는 그대로라 `look.js`와 지금 게임 코드는 바뀌지 않습니다. 주지 않으면 파일이 전과 바이트까지 같습니다.
+- 계산: 삼각형이 향한 축으로 평면을 고릅니다(위·아래 → x,z · ±X → z,y · ±Z → x,y). 그 좌표(m)를 `tile`(텍스처 한 번 반복이 덮는 m)로 나눕니다. 상자를 늘려도 무늬 크기가 같습니다. 에디터의 `look.js`가 질감 스타일에서 화면에 붙이는 UV와 같은 식입니다. 뒤쪽 면(−X, −Z)은 무늬가 좌우로 뒤집혀 보입니다(벽돌·돌·흙은 티가 안 나고, 글자는 뒤집힘).
+- 공간: 정적 메시(`map_lod*.glb`)는 월드 좌표, 반복 오브젝트(`props.glb`)는 오브젝트 자체 좌표입니다. 크기를 바꾼 인스턴스는 무늬도 같이 커집니다. 자기 UV가 있는 잎 카드에는 붙이지 않습니다.
+- 반복 크기: `bundle.json`의 `materials.<재질>.worldUV` = `{ channel: 1, attribute: "TEXCOORD_1", tile_m, space }`, 메시 `extras.uvTile_m`.
+- 고르는 곳: 게임 프로필의 `bake.worldUV`, 또는 굽기 호출(`node tools/bake.mjs <장면> --world-uv`, 도구 `scene_bake {worldUV}`).
+  - `true`: 모든 재질. `tile`은 스타일 재질의 `tile`, 없으면 2 m
+  - `{ "tile": { "brick": 2, "*": 1 } }`: 재질 이름마다. `"*"`는 나머지
+  - `{ "only": true, "tile": { "brick": 2 } }`: 적은 재질만
+  - 재질 이름은 MapSmith 장면의 재질 이름(`extras.mat`)입니다. 게임 텍스처와 잇는 표는 게임 프로필에 둡니다.
+- three.js: `GLTFLoader`가 `TEXCOORD_1`을 `uv1`로 읽습니다. 텍스처에 `texture.channel = 1`, `wrapS = wrapT = RepeatWrapping`을 줍니다(0.170에서 확인). 언리얼은 UV 채널 1입니다.
+- 비스듬한 면(돌린 상자의 옆면, 경사)은 투영 평면에 기울어 그만큼 늘어납니다. 30° 돌린 상자 옆면에서 한 번 반복이 1 m → 최대 1.155 m (`tools/s2-worlduv.mjs`).
 
 ## three.js 게임에서 화면 효과 쓰기 (0.170에서 확인)
 ```js

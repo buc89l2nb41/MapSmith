@@ -15,6 +15,7 @@ import { bakeScene } from './bake.js';
 import { writeGlb, yawQuat } from './gltf.js';
 import { encodePNG } from '../export/png.js';
 import { genPixels } from '../scene/textures.js';
+import { worldUv, tileFor } from './worlduv.js';
 import { bakeColor, isGlow, styleOf } from '../scene/style.js';
 
 export function writeBake(scene, profile, outDir, opts = {}) {
@@ -31,8 +32,16 @@ export function writeBake(scene, profile, outDir, opts = {}) {
   const texPng = {};
   for (const t of texNames) { const px = genPixels(t); texPng[t] = encodePNG({ width: px.w, height: px.h, colorType: 6, bitDepth: 8, pixels: new Uint8Array(px.rgba.buffer) }, (x) => zlib.deflateSync(x)); fs.mkdirSync(path.join(outDir, 'textures'), { recursive: true }); put(`textures/${t}.png`, texPng[t]); }
   const lodCount = b.report.settings.lodCells.length;
+  // second UV channel (S2): world box UV per material, only when the profile or the call asks for it (worldUV)
+  const wu = b.report.settings.worldUV, tileOf = (mat) => tileFor(wu, mat, b.style), uvTiles = {};
+  const withWorldUv = (mesh, mat, space) => {
+    const t = tileOf(mat);
+    if (t == null) return mesh;
+    uvTiles[mat] = { channel: 1, attribute: 'TEXCOORD_1', tile_m: t, space };
+    return { ...mesh, uvs1: worldUv(mesh.pos, t), extras: { ...mesh.extras, uvTile_m: t } };
+  };
 
-  const staticMeshes = (l) => b.statics.map((s) => ({ name: s.name, matName: s.vertexColor ? `${s.mat}_vc` : s.mat, pos: s.lods[l].pos, col: s.lods[l].col, uv: uvOf(s.mat, s.vertexColor), glow: s.glow, extras: { role: s.role, mat: s.mat, vertexColor: s.vertexColor, parts: s.parts, lod: l } }));
+  const staticMeshes = (l) => b.statics.map((s) => withWorldUv({ name: s.name, matName: s.vertexColor ? `${s.mat}_vc` : s.mat, pos: s.lods[l].pos, col: s.lods[l].col, uv: uvOf(s.mat, s.vertexColor), glow: s.glow, extras: { role: s.role, mat: s.mat, vertexColor: s.vertexColor, parts: s.parts, lod: l } }, s.mat, 'world'));
   for (let l = 0; l < lodCount; l++) put(`map_lod${l}.glb`, writeGlb({ meshes: staticMeshes(l), palettePng: png, sceneName: `${b.scene.name}_lod${l}` }));
 
   const propMeshes = [], inst = [];
@@ -43,7 +52,8 @@ export function writeBake(scene, profile, outDir, opts = {}) {
       for (const m of k.meshes) {
         const name = `${k.asset}#${k.variant}:${m.mat}:lod${l}`;
         names[`lod${l}`].push(name);
-        propMeshes.push({ name, matName: m.mat, pos: m.lods[l].pos, ...(m.lods[l].uv ? { uvs: m.lods[l].uv, tex: m.tex } : { uv: uvOf(m.mat, false) }), glow: m.glow, extras: { asset: k.asset, gen: k.gen, variant: k.variant, mat: m.mat, lod: l, role: 'dress', ...(m.tex ? { texture: `textures/${m.tex}.png` } : {}) } });
+        const pm = { name, matName: m.mat, pos: m.lods[l].pos, ...(m.lods[l].uv ? { uvs: m.lods[l].uv, tex: m.tex } : { uv: uvOf(m.mat, false) }), glow: m.glow, extras: { asset: k.asset, gen: k.gen, variant: k.variant, mat: m.mat, lod: l, role: 'dress', ...(m.tex ? { texture: `textures/${m.tex}.png` } : {}) } };
+        propMeshes.push(m.lods[l].uv ? pm : withWorldUv(pm, m.mat, 'object'));
       }
     }
     inst.push({ asset: k.asset, gen: k.gen, variant: k.variant, meshes: names, transforms: k.transforms.map((t) => ({ pos_m: t.pos, yaw_deg: t.yaw, scale: t.s, part: t.part })) });
@@ -73,7 +83,7 @@ export function writeBake(scene, profile, outDir, opts = {}) {
   for (const [f, data] of Object.entries(lookFiles(b.scene))) put(f, data);
   const report = { ...b.report, files, writeMs: +(performance.now() - t0).toFixed(1) };
   put('bake.json', JSON.stringify(report, null, 2));
-  put('bundle.json', JSON.stringify(makeBundle(b, report, inst, texNames), null, 1));
+  put('bundle.json', JSON.stringify(makeBundle(b, report, inst, texNames, uvTiles), null, 1));
   return { dir: outDir, report, files };
 }
 
@@ -101,7 +111,7 @@ const grow = (bx, x, y, z) => { const p = [x, y, z]; for (let a = 0; a < 3; a++)
 const r3 = (bx) => ({ min: bx.min.map((v) => +v.toFixed(3)), max: bx.max.map((v) => +v.toFixed(3)) });
 
 // bundle.json: everything an engine adapter needs to know, with the numbers it should get back after importing.
-function makeBundle(b, report, inst, texNames = []) {
+function makeBundle(b, report, inst, texNames = [], uvTiles = {}) {
   const statics = box();
   for (const s of b.statics) { const p = s.lods[0].pos; for (let i = 0; i < p.length; i += 3) grow(statics, p[i], p[i + 1], p[i + 2]); }
   const placed = box();
@@ -120,7 +130,7 @@ function makeBundle(b, report, inst, texNames = []) {
     statics: b.statics.map((s) => ({ name: s.name, bounds_m: (() => { const bx = box(); const p = s.lods[0].pos; for (let i = 0; i < p.length; i += 3) grow(bx, p[i], p[i + 1], p[i + 2]); return r3(bx); })(), role: s.role, mat: s.mat, glow: s.glow, vertexColor: s.vertexColor, parts: s.parts, trisPerLod: s.lods.map((l) => l.tris) })),
     instanceGroups: inst.map((k) => ({ asset: k.asset, gen: k.gen, variant: k.variant, count: k.transforms.length, meshes: k.meshes.lod0.length })),
     collision: b.collision.map((c) => ({ name: c.name, role: c.role, tris: c.tris, use: '보이지 않음, 충돌만. 엔진에서 복잡한 충돌을 단순 충돌로 사용' })),
-    materials: Object.fromEntries([...usedMats].sort().map((m) => [m, { color: bakeColor(style.materials[m]), kind: style.materials[m]?.kind, glow: isGlow(style.materials[m]), paletteUV: b.palette.uv[m] || null, ...(texNames.includes(style.materials[m]?.tex) ? { texture: `textures/${style.materials[m].tex}.png`, alphaMask: 0.5, uv: '메시 자체 UV(TEXCOORD_0)' } : {}) }])),
+    materials: Object.fromEntries([...usedMats].sort().map((m) => [m, { color: bakeColor(style.materials[m]), kind: style.materials[m]?.kind, glow: isGlow(style.materials[m]), paletteUV: b.palette.uv[m] || null, ...(texNames.includes(style.materials[m]?.tex) ? { texture: `textures/${style.materials[m].tex}.png`, alphaMask: 0.5, uv: '메시 자체 UV(TEXCOORD_0)' } : {}), ...(uvTiles[m] ? { worldUV: uvTiles[m] } : {}) }])),
     shading: { model: style.render === 'pbr' ? '질감 + 빛 번짐' : `toon ${style.bands.length}단 + 잉크 외곽선`, note: 'three.js 게임은 files.look을 불러오면 에디터와 같은 화면이 됩니다. 다른 엔진은 look.json의 값을 참고해 직접 그립니다. 색은 팔레트 칸(UV) 또는 꼭짓점 색(lava 등).' },
     expect: {
       staticMeshes: b.statics.length, instanceGroups: inst.length, instances: inst.reduce((s, k) => s + k.transforms.length, 0),

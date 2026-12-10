@@ -699,5 +699,47 @@ console.log('\n[바깥 맵 GLB 검사]');
   }
 }
 
+console.log('\n[월드 좌표 박스 UV (S2)]');
+{
+  const { writeBake } = await import('../src/bake/write.mjs');
+  const { worldUv, tileFor } = await import('../src/bake/worlduv.js');
+  const { bakeScene } = await import('../src/bake/bake.js');
+  // a GLB's JSON and one float accessor, enough to look at the UV channels
+  const glbParts = (file) => { const b = fs.readFileSync(file), jl = b.readUInt32LE(12), json = JSON.parse(b.subarray(20, 20 + jl).toString('utf8')), bin = b.subarray(28 + jl); return { json, f32: (ai) => { const a = json.accessors[ai], v = json.bufferViews[a.bufferView]; return new Float32Array(bin.buffer.slice(bin.byteOffset + v.byteOffset, bin.byteOffset + v.byteOffset + v.byteLength)); } }; };
+  const tmp = (n) => fs.mkdtempSync(path.join(os.tmpdir(), n));
+  const cal = JSON.parse(fs.readFileSync('scenes/caldera.scene.json', 'utf8')), prof = JSON.parse(fs.readFileSync('profiles/bonkfire.json', 'utf8'));
+  const off = tmp('mapsmith-s2off-'), on = tmp('mapsmith-s2on-');
+  writeBake(cal, prof, off);
+  writeBake(cal, prof, on, { worldUV: { tile: { rock: 1.5, '*': 2.5 } } });
+  const glbOff = glbParts(path.join(off, 'map_lod0.glb')), glbOn = glbParts(path.join(on, 'map_lod0.glb'));
+  ok(glbOff.json.meshes.every((m) => m.primitives[0].attributes.TEXCOORD_1 == null) && !('worldUV' in JSON.parse(fs.readFileSync(path.join(off, 'bake.json'), 'utf8')).settings), '옵션이 없으면 두 번째 UV를 굽지 않고 설정에도 남기지 않음');
+  let same = true, checked = 0;
+  const tiles = {};
+  for (const m of glbOn.json.meshes) {
+    const at = m.primitives[0].attributes;
+    if (at.TEXCOORD_1 == null) { same = false; continue; }
+    const pos = glbOn.f32(at.POSITION), uv1 = glbOn.f32(at.TEXCOORD_1), t = m.extras.uvTile_m, want = worldUv(pos, t);
+    tiles[m.extras.mat] = t;
+    for (let i = 0; i < want.length; i++) if (Math.abs(want[i] - uv1[i]) > 1e-6) same = false;
+    const uv0 = glbOn.f32(at.TEXCOORD_0), base = glbOff.f32(glbOff.json.meshes.find((q) => q.name === m.name).primitives[0].attributes.TEXCOORD_0);
+    if (uv0.length !== base.length || uv0.some((v, i) => v !== base[i])) same = false; // the palette channel stays as it was
+    checked++;
+  }
+  ok(same && checked === glbOn.json.meshes.length && Object.entries(tiles).every(([k, v]) => v === (k === 'rock' ? 1.5 : 2.5)), `정적 메시 ${checked}개 모두 TEXCOORD_1 = 월드 박스 UV(재질 ${Object.keys(tiles).length}개, "*" 2.5 m), 팔레트 UV(TEXCOORD_0)는 그대로`);
+  const bundle = JSON.parse(fs.readFileSync(path.join(on, 'bundle.json'), 'utf8'));
+  ok(bundle.materials.rock.worldUV?.tile_m === 1.5 && bundle.materials.rock.worldUV.attribute === 'TEXCOORD_1' && Object.values(bundle.materials).some((m) => m.worldUV?.space === 'object'), 'bundle.json 재질마다 반복 크기와 채널, 공간(정적=world, 반복 오브젝트=object)');
+  const props = glbParts(path.join(on, 'props.glb'));
+  ok(props.json.meshes.every((m) => (m.extras.texture ? m.primitives[0].attributes.TEXCOORD_1 == null : m.primitives[0].attributes.TEXCOORD_1 != null)), '반복 오브젝트도 굽고, 자기 UV가 있는 잎 카드는 건드리지 않음');
+  ok(tileFor(true, 'grass', { materials: { grass: { tile: 3 } } }) === 3 && tileFor(true, 'x', { materials: {} }) === 2 && tileFor({ only: true, tile: { brick: 2 } }, 'rock', null) === null, 'tile 고르기: 스타일 재질의 tile → 없으면 2 m, only면 적은 재질만');
+  let refused = '';
+  try { bakeScene(cal, prof, { worldUV: { tile: { rock: -1 } } }); } catch (e) { refused = e.message; }
+  ok(refused.includes('worldUV.tile.rock'), '잘못된 tile 값은 이유를 말하고 거절');
+  // stretched boxes: the same number of metres per repeat on every face
+  const boxSoup = (sx, sy, sz) => { const p = []; const q = (a, b, c, d) => p.push(...a, ...b, ...c, ...a, ...c, ...d); const X = sx / 2, Y = sy, Z = sz / 2; q([X, 0, -Z], [X, Y, -Z], [X, Y, Z], [X, 0, Z]); q([-X, 0, Z], [-X, Y, Z], [-X, Y, -Z], [-X, 0, -Z]); q([-X, Y, -Z], [-X, Y, Z], [X, Y, Z], [X, Y, -Z]); q([-X, 0, Z], [X, 0, Z], [X, 0, -Z], [-X, 0, -Z]); q([X, 0, Z], [X, Y, Z], [-X, Y, Z], [-X, 0, Z]); q([-X, 0, -Z], [-X, Y, -Z], [X, Y, -Z], [X, 0, -Z]); return new Float32Array(p); };
+  const perRepeat = (pos, uv) => { let lo = Infinity, hi = 0; for (let i = 0; i < pos.length / 3; i++) { const j = i % 3 === 2 ? i - 2 : i + 1; const dp = Math.hypot(pos[j * 3] - pos[i * 3], pos[j * 3 + 1] - pos[i * 3 + 1], pos[j * 3 + 2] - pos[i * 3 + 2]), du = Math.hypot(uv[j * 2] - uv[i * 2], uv[j * 2 + 1] - uv[i * 2 + 1]); if (du > 1e-9) { lo = Math.min(lo, dp / du); hi = Math.max(hi, dp / du); } } return [lo, hi]; };
+  const a = perRepeat(boxSoup(2, 2, 2), worldUv(boxSoup(2, 2, 2), 0.8)), b = perRepeat(boxSoup(9, 3, 1), worldUv(boxSoup(9, 3, 1), 0.8));
+  ok([...a, ...b].every((v) => Math.abs(v - 0.8) < 1e-5), `2 m 정육면체와 9×3×1 m 상자 모두 한 번 반복 = ${a[0].toFixed(2)} m (tile 0.8)`);
+}
+
 console.log(`\n${n - fails}/${n} 통과`);
 process.exitCode = fails ? 1 : 0;

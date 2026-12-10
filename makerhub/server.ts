@@ -293,7 +293,7 @@ server.registerTool("scene_render", {
   return { files: shot.files };
 }));
 
-const sceneBakeShape = { ...sceneSource };
+const sceneBakeShape = { ...sceneSource, worldUV: z.union([z.boolean(), z.record(z.number().positive().max(1000))]).optional().describe("두 번째 UV(TEXCOORD_1)에 월드 좌표 박스 UV를 굽습니다: 면이 향한 축으로 평면을 고르고 tile(텍스처 한 번 반복당 m)로 나눕니다. 상자를 늘려도 무늬 크기가 그대로입니다. true면 재질마다 스타일의 tile(없으면 2 m), { 재질: m, \"*\": m }면 그 값. 없으면 프로필의 bake.worldUV를 따르고, 그것도 없으면 굽지 않습니다(파일이 전과 같음)") };
 server.registerTool("scene_bake", {
   title: "맵 굽기",
   description: "장면을 게임에 넣을 맵 파일로 굽습니다: 재질별로 합친 정적 메시 LOD 3단계(map_lod0~2.glb), 같은 나무·바위는 한 번만 두고 위치 목록으로(props.glb + instances.json), 걸어서 닿는 곳만 남긴 콜리전(collision.glb), 상자·원 단순 충돌체(colliders.json, 나무·바위·집 포함), 색 팔레트(palette.png), 자리 표시(markers.json), 전후 수치(bake.json). 빛 굽기는 엔진이 합니다. 돈이 들지 않습니다.",
@@ -304,7 +304,9 @@ server.registerTool("scene_bake", {
   const profile = scene.profile && fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : null;
   await job.progress(0, 2, "굽는 중입니다");
   if (job.signal.aborted) throw new PluginError("cancelled", "취소했습니다.");
-  const r = writeBake(scene, profile, job.dir);
+  const wu = args.worldUV === true ? profile?.bake?.worldUV || true : args.worldUV ? { tile: args.worldUV } : undefined;
+  let r;
+  try { r = writeBake(scene, profile, job.dir, wu === undefined ? {} : { worldUV: wu }); } catch (e: any) { if (/worldUV/.test(String(e?.message))) throw new PluginError("bad_input", String(e.message)); throw e; }
   job.files.push(...Object.keys(r.files));
   const C = r.report.collisionMatch;
   briefRecord(args.brief, (b) => { b.baked = { at: new Date().toISOString(), hash: r.report.hash, pass: C.pass, holes: C.holes, maxDevM: C.maxDevM, dir: job.dir }; });

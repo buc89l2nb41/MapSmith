@@ -7,6 +7,7 @@ import { makeIndex } from '../scene/checks.js';
 import { sceneColliders } from '../scene/colliders.js';
 import { STYLES, hexToRgb, styleOf, bakeColor, isGlow } from '../scene/style.js';
 import { weld, cluster, soup, soupCol, bounds } from './mesh.js';
+import { checkWorldUv } from './worlduv.js';
 
 const now = () => (globalThis.performance ? performance.now() : 0);
 const DEFAULT_BAKE = { lodCells: [0, 1.2, 3], assetLodRel: [0, 0.12, 0.3], collisionCell: 0.2, collisionCellSolid: 0.6, collisionMargin: 2, collisionTolerance: 0.12, probeStep: 1, lodFeatureRel: 0.5 };
@@ -78,6 +79,9 @@ function lodChainPieces(items, cells, rel) {
 export function bakeScene(input, profile, opts = {}) {
   const t0 = now();
   const B = { ...DEFAULT_BAKE, ...(profile?.bake || {}), ...opts };
+  if (!B.worldUV) delete B.worldUV; // off: the report and every file stay exactly as before
+  const wuErr = checkWorldUv(B.worldUV);
+  if (wuErr) throw new Error(wuErr);
   const built = buildScene(input);
   const { scene, pieces, markers, instances } = built;
   const style = styleOf(scene);

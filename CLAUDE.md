@@ -9,6 +9,7 @@
 - MakerHub 에이전트 창 녹화(M7): MakerHub `npm start`(8770) + MapSmith 플러그인 붙인 뒤 `node tools/m7-makerhub.mjs --engine cursor` → `media/m7/` (무료 MapSmith 카드만 승인)
 - 컨셉 그림(비교 기준): `node tools/concept.mjs caldera hero play edge`
 - 베이크: `node tools/bake.mjs [scenes/caldera.scene.json]` → `exports/<이름>/bake/` · 전/후 비교 그림: `node tools/bake-compare.mjs` (자기 서버 5196) · 구운 파일 보기: http://127.0.0.1:5190/bakeview?dir=exports/caldera/bake
+- 월드 좌표 박스 UV(두 번째 UV)도 굽기: `node tools/bake.mjs <장면> [폴더] --world-uv` (재질별 `tile`은 프로필 `bake.worldUV`, 읽는 법 `docs/BUNDLE.md`) · 늘린 상자 비교 그림 `node tools/s2-worlduv.mjs` (자기 서버 5205) → `media/s2/`
 - 이미 구운 맵에 화면 효과만 다시 넣기: `node tools/bake.mjs scenes/<이름>.scene.json <맵 폴더> --look` (맵 모양·콜리전은 그대로)
 - MapSmith로 만들지 않은 맵(게임이 내보낸 GLB) 검사·충돌체: `node tools/glb-check.mjs <맵.glb> <규칙.json> [결과 폴더]` → `colliders.json`, `checks.json`, `top.png`. 규칙은 "이름 무늬 → 걷는 면/막는 것/꾸밈"(`src/ext/external.js`), 본보기 `tools/fixtures/street_test.rules.json`. 플러그인 도구는 `glb_check`. 시험용 GLB 다시 만들기 `node tools/make-glb-fixture.mjs`
 - 들판 에디터(첫 판): http://127.0.0.1:5190/field

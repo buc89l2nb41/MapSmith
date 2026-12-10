@@ -17,6 +17,7 @@ function flatNormals(pos) {
 }
 
 // meshes: [{ name, pos: Float32Array (triangle soup), col?: Float32Array (sRGB), uv: [u, v] palette swatch | uvs: Float32Array per vertex,
+//            uvs1?: Float32Array per vertex -> TEXCOORD_1 (world box UV; no texture is bound to it),
 //            tex?: name in `textures` (its own image; alpha used as a MASK), glow, extras }]
 // nodes:  [{ name, mesh: index | name, translation?, rotation? (quat), scale?, extras? }] — default: one node per mesh
 // palettePng: Uint8Array PNG bytes (optional)
@@ -58,6 +59,7 @@ export function writeGlb({ meshes, nodes = null, palettePng = null, textures = {
     if (m.col) { const lin = new Float32Array(m.col.length); for (let i = 0; i < lin.length; i++) lin[i] = toLin(m.col[i]); accessors.push({ bufferView: addView(f32(lin), 34962), componentType: 5126, count: vc, type: 'VEC3' }); attrs.COLOR_0 = accessors.length - 1; }
     if (m.uvs) { accessors.push({ bufferView: addView(f32(Float32Array.from(m.uvs)), 34962), componentType: 5126, count: vc, type: 'VEC2' }); attrs.TEXCOORD_0 = accessors.length - 1; }
     else if (m.uv) { const uv = new Float32Array(vc * 2); for (let i = 0; i < vc; i++) { uv[i * 2] = m.uv[0]; uv[i * 2 + 1] = m.uv[1]; } accessors.push({ bufferView: addView(f32(uv), 34962), componentType: 5126, count: vc, type: 'VEC2' }); attrs.TEXCOORD_0 = accessors.length - 1; }
+    if (m.uvs1) { accessors.push({ bufferView: addView(f32(m.uvs1), 34962), componentType: 5126, count: vc, type: 'VEC2' }); attrs.TEXCOORD_1 = accessors.length - 1; }
     const mat = { name: m.matName || m.name, pbrMetallicRoughness: { metallicFactor: 0, roughnessFactor: 1, ...(texIndex != null && m.uv ? { baseColorTexture: { index: texIndex } } : {}) }, doubleSided: true };
     if (m.glow && texIndex != null && m.uv) { mat.emissiveTexture = { index: texIndex }; mat.emissiveFactor = [1, 1, 1]; }
     if (m.tex && texByName[m.tex] != null) { mat.pbrMetallicRoughness.baseColorTexture = { index: texByName[m.tex] }; mat.alphaMode = 'MASK'; mat.alphaCutoff = 0.5; }

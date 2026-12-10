@@ -262,9 +262,9 @@ server.registerTool('scene_select', {
 
 server.registerTool('scene_bake', {
   description: '지금 장면을 게임에 넣을 맵 파일로 굽습니다 (exports/<이름>/bake/): 재질별로 합친 정적 메시 LOD 3단계(map_lod0~2.glb), 같은 나무·바위는 한 번만 두고 위치 목록으로(props.glb + instances.json), 단순화한 콜리전(collision.glb, 걸어서 닿는 곳만), 상자·원 단순 충돌체(colliders.json, 나무·바위·집 포함), 색 팔레트, 자리 표시(markers.json). 결과에 그리기 호출·삼각형 수 전후와 "콜리전이 보이는 면과 맞는지" 판정이 붙어 옵니다. 빛 굽기는 엔진이 합니다.',
-  inputSchema: {},
-}, wrap(async () => {
-  const r = await api('/api/scene/bake', {});
+  inputSchema: { worldUV: z.union([z.boolean(), z.record(z.number().positive().max(1000))]).optional().describe("두 번째 UV(TEXCOORD_1)에 월드 좌표 박스 UV를 굽습니다: 면이 향한 축으로 평면을 고르고 tile(텍스처 한 번 반복당 m)로 나눕니다. 상자를 늘려도 무늬 크기가 그대로입니다. true면 재질마다 스타일의 tile(없으면 2 m), { 재질: m, \"*\": m }면 그 값. 없으면 프로필의 bake.worldUV를 따르고, 그것도 없으면 굽지 않습니다(파일이 전과 같음)") },
+}, wrap(async ({ worldUV }) => {
+  const r = await api('/api/scene/bake', worldUV === undefined ? {} : { worldUV });
   const { before: B, after: A, collisionMatch: C } = r.report;
   return text([
     `구웠습니다 → ${r.dir} (${r.report.ms} ms)`,

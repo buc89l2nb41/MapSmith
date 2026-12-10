@@ -354,7 +354,10 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/scene/bake' && req.method === 'POST') {
       const prof = loadProfile(sceneDoc.profile);
       const out = maps.home(sceneDoc.name) && !openFile() ? path.join(path.dirname(maps.file(sceneDoc.name, sceneDoc.title)), 'bake') : path.join(ROOT, 'exports', String(sceneDoc.name).replace(/[^a-zA-Z0-9_-]/g, '_'), 'bake');
-      const r = writeBake(sceneDoc, prof, out);
+      const b = await body(req).catch(() => ({}));
+      const wu = b.worldUV === true ? prof?.bake?.worldUV || true : b.worldUV && typeof b.worldUV === 'object' ? { tile: b.worldUV } : undefined;
+      let r;
+      try { r = writeBake(sceneDoc, prof, out, wu === undefined ? {} : { worldUV: wu }); } catch (e) { if (/worldUV/.test(String(e?.message))) return json(res, 400, { error: e.message }); throw e; }
       briefMark((br) => { const c = r.report.collisionMatch; br.baked = { at: new Date().toISOString(), hash: r.report.hash, pass: c.pass, holes: c.holes, maxDevM: c.maxDevM, dir: rel(out) }; });
       return json(res, 200, { dir: rel(out), report: r.report, files: r.files });
     }
