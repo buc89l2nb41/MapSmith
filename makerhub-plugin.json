@@ -2,7 +2,7 @@
   "manifestVersion": 1,
   "id": "mapsmith",
   "name": "MapSmith",
-  "summary": "대화로 3D 게임 맵을 만드는 도우미입니다. 사람이 만든 맵(내 맵)을 찾아(map_list) 바로 고치고 게임 프로젝트 폴더에 저장합니다(map_new, map_move). 장면 파일을 부품·연산으로 고치고(scene_patch), 그림으로 보고(scene_render), 게임 프로필 기준으로 맵 모양을 재고(scene_check), 장면 에디터를 열어 사람이 손으로(휴대폰도) 부품과 나무·바위 하나하나를 옮기게 하고(scene_edit), 게임에 넣을 묶음으로 굽습니다(scene_bake: LOD GLB·인스턴스·콜리전·팔레트·bundle.json). MapSmith로 만들지 않은 맵(GLB)도 같은 검사와 상자·원 충돌체를 받습니다(glb_check). 예전 들판 생성기도 있습니다.",
+  "summary": "대화로 3D 게임 맵을 만드는 도우미입니다(땅 위를 걷는 게임 기준). 처음부터 새 맵을 글로 만들 수 있습니다: brief_start로 컨셉을 듣고 → 부품으로 블록아웃 → 사람이 확정 → 다듬기 → 굽기. 부품 목록(scene_parts)은 고정이 아닙니다. 없는 지형·구조물은 MapSmith의 parts/gen에 부품 생성기를 써서 part_reload로 추가합니다(MapSmith 폴더에 쓰는 것이 정상). 사람이 만든 맵(내 맵)을 찾아(map_list) 바로 고치고 게임 프로젝트 폴더에 저장합니다(map_new, map_move). 장면 파일을 부품·연산으로 고치고(scene_patch), 그림으로 보고(scene_render), 게임 프로필 기준으로 맵 모양을 재고(scene_check), 장면 에디터를 열어 사람이 손으로(휴대폰도) 부품과 나무·바위 하나하나를 옮기게 하고(scene_edit), 게임에 넣을 묶음으로 굽습니다(scene_bake: LOD GLB·인스턴스·콜리전·팔레트·bundle.json). MapSmith로 만들지 않은 맵(GLB)도 같은 검사와 상자·원 충돌체를 받습니다(glb_check). 예전 들판 생성기도 있습니다.",
   "requires": { "node": ">=22.18" },
   "install": { "check": ["node_modules/@modelcontextprotocol/sdk", "node_modules/zod"], "command": "npm install" },
   "mcp": { "command": "node makerhub/server.ts" },

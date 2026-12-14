@@ -210,14 +210,34 @@ function briefRecord(name: string | undefined, fn: (b: any) => void) {
   saveBrief(b);
 }
 
-const scenePartsShape = {};
+const PARTS_GUIDE = [
+  "이 목록은 지금 있는 부품입니다. 고정된 목록이 아닙니다.",
+  "없는 지형·구조물은 MapSmith의 parts/gen/<이름>.js에 부품 생성기를 쓰고 part_reload로 검사·등록합니다(나무·바위·소품은 assets/gen/). MapSmith 폴더에 쓰는 것이 정상 사용법입니다.",
+  "한 맵에서만 쓸 부품은 이름을 ask_<맵 이름>_<부품>.js로 씁니다. 그 맵의 것이 되어 맵을 게임 폴더에 저장하면 같이 복사되고, 다른 맵 목록에는 보이지 않습니다.",
+  "처음부터 새 맵을 만들 때는 brief_start → (컨셉 듣기) → 블록아웃 → 사람이 확정 → 다듬기 → 굽기 순서입니다.",
+  "검사(scene_check, 부품 검사)는 땅 위를 걷는 게임 기준입니다.",
+];
+// another map's own shapes (ask_<map>_*) are hidden: each map keeps its own copy
+function ownShapesOnly<T>(list: T, map: string | null): T {
+  const keep = (d: any) => {
+    const f = /\/gen\/(ask_\w+)\.js$/.exec(String(d?.source || ""));
+    return !f || (map !== null && f[1].startsWith(`ask_${map}_`));
+  };
+  if (Array.isArray(list)) return list.filter(keep) as T;
+  if (!list || typeof list !== "object") return list;
+  return Object.fromEntries(Object.entries(list).filter(([, d]) => keep(d))) as T;
+}
+const scenePartsShape = { map: z.string().max(80).optional().describe("내 맵(map:<이름>)을 고칠 때: 그 맵 전용 부품(ask_<이름>_)도 같이 보여 줍니다") };
 server.registerTool("scene_parts", {
   title: "장면 부품 목록",
-  description: "맵 장면에 쓸 수 있는 부품 종류(화구 링, 용암면, 다리, 곶, 구름, 바위, 탄 나무, 크기 기준)와 값의 뜻·범위를 scene_parts.json으로 씁니다. 돈이 들지 않습니다.",
+  description: "맵 장면에 지금 쓸 수 있는 부품 종류(화구 링, 용암면, 다리, 곶, 바위, 길, 잔디밭 등과 새로 만든 부품)와 값의 뜻·범위를 scene_parts.json으로 씁니다. 없는 부품은 parts/gen에 생성기를 써서 part_reload로 새로 만들 수 있습니다(결과 맨 위 guide). 돈이 들지 않습니다.",
   inputSchema: scenePartsShape,
 }, (args, extra) => runJob({ tool: "scene_parts", args, extra: extra as unknown as Extra, paid: false, schema: z.object(scenePartsShape) }, async (job) => {
   await job.progress(0, 1, "부품 목록을 모으는 중입니다");
-  fs.writeFileSync(path.join(job.dir, "scene_parts.json"), JSON.stringify(partCatalog(), null, 2) + NL);
+  const map = args.map ? String(args.map).replace(/^map:/, "") : null;
+  const cat: any = partCatalog();
+  const out = { guide: PARTS_GUIDE, ...cat, parts: ownShapesOnly(cat.parts, map), generators: ownShapesOnly(cat.generators, map) };
+  fs.writeFileSync(path.join(job.dir, "scene_parts.json"), JSON.stringify(out, null, 2) + NL);
   job.files.push("scene_parts.json");
   await job.progress(1, 1, "끝났습니다");
   return { files: ["scene_parts.json"] };
@@ -451,7 +471,7 @@ server.registerTool("scene_edit", {
 const partReloadShape = {};
 server.registerTool("part_reload", {
   title: "새 부품 다시 읽기",
-  description: "parts/gen/<이름>.js에 쓴 부품 생성기를 다시 읽어 검사하고 통과한 것만 부품 목록에 넣습니다(결과 parts.json). 규칙은 MapSmith docs/DESIGN.md '에이전트가 쓰는 부품'과 예시 parts/gen/steppingStones.js. 돈이 들지 않습니다.",
+  description: "지금 부품으로 만들 수 없는 지형·구조물을 새 부품으로 추가합니다. MapSmith 폴더의 parts/gen/<이름>.js에 부품 생성기를 쓴 뒤 부르면 다시 읽어 검사하고 통과한 것만 부품 목록에 넣습니다(결과 parts.json, 거절되면 이유를 고쳐 다시 부릅니다). MapSmith 폴더에 쓰는 것이 정상 사용법입니다. 한 맵에서만 쓸 부품은 ask_<맵 이름>_<부품>.js로 쓰면 그 맵과 함께 게임 폴더로 복사됩니다. 규칙은 MapSmith docs/DESIGN.md '에이전트가 쓰는 부품'과 예시 parts/gen/steppingStones.js. 검사는 땅 위를 걷는 게임 기준입니다(삼각형 60,000개, 크기 400m 이하, 걷는 면은 위를 봄). 돈이 들지 않습니다.",
   inputSchema: partReloadShape,
 }, (args, extra) => runJob({ tool: "part_reload", args, extra: extra as unknown as Extra, paid: false, schema: z.object(partReloadShape) }, async (job) => {
   await job.progress(0, 1, "부품 생성기를 검사하는 중입니다");
